@@ -244,6 +244,25 @@ merge(int *array, size_t n, size_t lo, size_t hi)
 }
 
 static void
+merge_bottom_up(int *array, size_t n)
+{
+    size_t width;
+    size_t lo;
+    size_t mid;
+    size_t hi;
+
+    for (width = 1; width < n; width *= 2) {
+        lo = 0;
+        while (n - lo > width) {
+            mid = lo + width;
+            hi = n - mid < width ? n : mid + width;
+            merge_ranges(array, n, lo, mid, hi);
+            lo = hi;
+        }
+    }
+}
+
+static void
 hybrid(int *array, size_t n, size_t lo, size_t hi)
 {
     size_t mid;
@@ -280,6 +299,9 @@ sort(Algorithm algorithm, int *array, size_t n)
         break;
     case MERGE:
         merge(array, n, 0, n);
+        break;
+    case MERGE_BOTTOM_UP:
+        merge_bottom_up(array, n);
         break;
     case HYBRID:
         hybrid(array, n, 0, n);

@@ -53,7 +53,7 @@ decimal(const char *argument, uintmax_t maximum)
 static size_t
 slot_multiplier(Algorithm algorithm)
 {
-    return algorithm == MERGE || algorithm == HYBRID ? 2 : 1;
+    return algorithm == MERGE || algorithm == MERGE_BOTTOM_UP || algorithm == HYBRID ? 2 : 1;
 }
 
 static Options
@@ -71,7 +71,7 @@ parse(int argc, char **argv)
     const char *flag;
 
     if (argc < 2) {
-        fail("expected algorithm: bubble, insertion, heap, quick, merge, hybrid, or intro");
+        fail("expected algorithm: bubble, insertion, heap, quick, merge, merge-bottom-up, hybrid, or intro");
     }
     options.name = argv[1];
     if (strcmp(options.name, "bubble") == 0) {
@@ -84,6 +84,8 @@ parse(int argc, char **argv)
         options.algorithm = QUICK;
     } else if (strcmp(options.name, "merge") == 0) {
         options.algorithm = MERGE;
+    } else if (strcmp(options.name, "merge-bottom-up") == 0) {
+        options.algorithm = MERGE_BOTTOM_UP;
     } else if (strcmp(options.name, "hybrid") == 0) {
         options.algorithm = HYBRID;
     } else if (strcmp(options.name, "intro") == 0) {
@@ -352,7 +354,7 @@ run(Options options, const int *initial, int *array, const int *expected)
         case WRITE:
             ++writes;
             printf("{\"type\":\"write\",\"i\":%zu,\"value\":%d", e.i, e.left);
-            if (options.algorithm == MERGE || options.algorithm == HYBRID) {
+            if (slot_multiplier(options.algorithm) == 2) {
                 if (e.j == DETACHED) {
                     printf(",\"from\":null");
                 } else {

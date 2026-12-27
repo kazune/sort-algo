@@ -26,7 +26,8 @@ class SortTest(unittest.TestCase):
             (6, 3775, [22907, 22455, 19440, 13259, 9640, 7547]),
             (6, 5921, [17392, 10995, 32021, 27583, 17392, 26799]),
         ]
-        for algorithm in ("bubble", "insertion", "heap", "quick", "merge"):
+        algorithms = ("bubble", "insertion", "heap", "quick", "merge", "merge-bottom-up")
+        for algorithm in algorithms:
             for size, seed, initial in cases:
                 with self.subTest(algorithm=algorithm, size=size, seed=seed):
                     args = (algorithm, "--size", str(size), "--seed", str(seed))
@@ -36,7 +37,8 @@ class SortTest(unittest.TestCase):
                     self.assertEqual(start, {"type": "initial", "array": initial})
                     legacy = algorithm in ("bubble", "insertion")
                     self.assertEqual(header["version"], 1 if legacy else 2)
-                    slots = 2 * size if algorithm == "merge" else size
+                    uses_merge_workspace = algorithm in ("merge", "merge-bottom-up")
+                    slots = 2 * size if uses_merge_workspace else size
                     if legacy:
                         self.assertNotIn("slots", header)
                     else:
@@ -69,7 +71,7 @@ class SortTest(unittest.TestCase):
                                 self.assertEqual(event["right"], pivot)
                             else:
                                 self.assertIn(j, range(slots))
-                                if algorithm == "merge":
+                                if uses_merge_workspace:
                                     self.assertGreaterEqual(i, size)
                                     self.assertGreaterEqual(j, size)
                                 self.assertEqual(event["right"], array[j])
@@ -78,7 +80,7 @@ class SortTest(unittest.TestCase):
                             self.assertIn(j, range(size))
                             array[i], array[j] = array[j], array[i]
                         elif kind == "write":
-                            if algorithm == "merge":
+                            if uses_merge_workspace:
                                 source = event["from"]
                                 self.assertIn(source, range(slots))
                                 self.assertEqual(event["value"], array[source])
@@ -101,7 +103,7 @@ class SortTest(unittest.TestCase):
                             if len(set(initial)) == 1:
                                 self.assertEqual(counts["pivot"], 1)
                                 self.assertEqual(counts["swap"], 0)
-                        if algorithm == "merge":
+                        if uses_merge_workspace:
                             self.assertNotIn(None, array[size:])
                     self.assertEqual(result, {
                         "type": "result", "sorted": True,
@@ -117,6 +119,23 @@ class SortTest(unittest.TestCase):
                         self.assertIs(measured["sorted"], True)
                         self.assertEqual(measured["repeat"], int(repeat))
                         self.assertGreaterEqual(measured["elapsed_ns"], 0)
+
+    def test_bottom_up_merge_order(self):
+        cases = (
+            (0, []),
+            (1, []),
+            (7, [(0, 2), (2, 4), (4, 6), (0, 4), (4, 7), (0, 7)]),
+            (8, [(0, 2), (2, 4), (4, 6), (6, 8), (0, 4), (4, 8), (0, 8)]),
+        )
+        for size, expected in cases:
+            with self.subTest(size=size):
+                _, _, *events, result = self.records(
+                    "trace", "merge-bottom-up", "--size", str(size), "--seed", "42"
+                )
+                ranges = [(event["lo"], event["hi"]) for event in events
+                          if event["type"] == "range"]
+                self.assertEqual(ranges, expected)
+                self.assertEqual(result["writes"], 2 * sum(hi - lo for lo, hi in expected))
 
     def test_hybrid_threshold_and_trace_indices(self):
         cases = (
