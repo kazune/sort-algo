@@ -52,13 +52,19 @@ parse(int argc, char **argv)
     const char *flag;
 
     if (argc < 2) {
-        fail("expected algorithm: bubble or insertion");
+        fail("expected algorithm: bubble, insertion, heap, quick, or merge");
     }
     options.name = argv[1];
     if (strcmp(options.name, "bubble") == 0) {
         options.algorithm = BUBBLE;
     } else if (strcmp(options.name, "insertion") == 0) {
         options.algorithm = INSERTION;
+    } else if (strcmp(options.name, "heap") == 0) {
+        options.algorithm = HEAP;
+    } else if (strcmp(options.name, "quick") == 0) {
+        options.algorithm = QUICK;
+    } else if (strcmp(options.name, "merge") == 0) {
+        options.algorithm = MERGE;
     } else {
         fail("unknown algorithm");
     }
@@ -74,7 +80,8 @@ parse(int argc, char **argv)
             fail("option requires a value");
         }
         if (strcmp(flag, "--size") == 0 && !have_size) {
-            options.size = decimal(argv[i], SIZE_MAX / sizeof(int));
+            options.size = decimal(argv[i], SIZE_MAX / sizeof(int) /
+                                   (options.algorithm == MERGE ? 2 : 1));
             have_size = true;
         } else if (strcmp(flag, "--seed") == 0 && !have_seed) {
             options.seed = decimal(argv[i], UINT32_MAX);
@@ -141,9 +148,15 @@ verify(const int *array, const int *expected, size_t n)
 static void
 header(Options options)
 {
-    printf("{\"type\":\"header\",\"version\":1,\"algorithm\":\"%s\","
-           "\"n\":%zu,\"seed\":%" PRIu32 ",\"generator\":\"lcg32-high15-v1\"}\n",
-           options.name, options.size, options.seed);
+    int version = options.algorithm == BUBBLE || options.algorithm == INSERTION ? 1 : 2;
+
+    printf("{\"type\":\"header\",\"version\":%d,\"algorithm\":\"%s\","
+           "\"n\":%zu,\"seed\":%" PRIu32 ",\"generator\":\"lcg32-high15-v1\"",
+           version, options.name, options.size, options.seed);
+    if (version == 2) {
+        printf(",\"slots\":%zu", options.size * (options.algorithm == MERGE ? 2 : 1));
+    }
+    puts("}");
 }
 
 #ifdef TRACE_ENABLED
@@ -226,7 +239,17 @@ run(Options options, const int *initial, int *array, const int *expected)
             break;
         case WRITE:
             ++writes;
-            printf("{\"type\":\"write\",\"i\":%zu,\"value\":%d}\n", e.i, e.left);
+            printf("{\"type\":\"write\",\"i\":%zu,\"value\":%d", e.i, e.left);
+            if (options.algorithm == MERGE) {
+                printf(",\"from\":%zu", e.j);
+            }
+            puts("}");
+            break;
+        case RANGE:
+            printf("{\"type\":\"range\",\"lo\":%zu,\"hi\":%zu}\n", e.i, e.j);
+            break;
+        case PIVOT:
+            printf("{\"type\":\"pivot\",\"i\":%zu,\"value\":%d}\n", e.i, e.left);
             break;
         }
     }
@@ -289,7 +312,7 @@ main(int argc, char **argv)
     Options options = parse(argc, argv);
     size_t bytes = options.size * sizeof(int);
     int *initial = allocate(bytes);
-    int *array = allocate(bytes);
+    int *array = allocate(bytes * (options.algorithm == MERGE ? 2 : 1));
     int *expected = allocate(bytes);
     generate(initial, options.size, options.seed);
     memcpy(expected, initial, bytes);

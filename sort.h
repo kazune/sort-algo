@@ -3,10 +3,10 @@
 
 #include <stddef.h>
 
-typedef enum { BUBBLE, INSERTION } Algorithm;
+typedef enum { BUBBLE, INSERTION, HEAP, QUICK, MERGE } Algorithm;
 
 #ifdef TRACE_ENABLED
-typedef enum { COMPARE, SWAP, WRITE } EventType;
+typedef enum { COMPARE, SWAP, WRITE, RANGE, PIVOT } EventType;
 #define DETACHED ((size_t)-1)
 void
 record(EventType type, size_t i, size_t j, int left, int right);
@@ -15,6 +15,7 @@ record(EventType type, size_t i, size_t j, int left, int right);
 #define RECORD(...) ((void)0)
 #endif
 
+/* MERGE uses array[n..2*n) as workspace. */
 void
 sort(Algorithm algorithm, int *array, size_t n);
 

@@ -21,11 +21,12 @@ class SortTest(unittest.TestCase):
         cases = [
             (0, 0, []),
             (1, 4294967295, [7722]),
+            (2, 24912, [29188, 29188]),
             (6, 134, [9437, 14184, 18692, 20580, 22628, 26708]),
             (6, 3775, [22907, 22455, 19440, 13259, 9640, 7547]),
             (6, 5921, [17392, 10995, 32021, 27583, 17392, 26799]),
         ]
-        for algorithm in ("bubble", "insertion"):
+        for algorithm in ("bubble", "insertion", "heap", "quick", "merge"):
             for size, seed, initial in cases:
                 with self.subTest(algorithm=algorithm, size=size, seed=seed):
                     args = (algorithm, "--size", str(size), "--seed", str(seed))
@@ -33,35 +34,75 @@ class SortTest(unittest.TestCase):
                     self.assertEqual(trace, self.records("trace", *args))
                     header, start, *events, result = trace
                     self.assertEqual(start, {"type": "initial", "array": initial})
-                    self.assertEqual(header["version"], 1)
+                    legacy = algorithm in ("bubble", "insertion")
+                    self.assertEqual(header["version"], 1 if legacy else 2)
+                    slots = 2 * size if algorithm == "merge" else size
+                    if legacy:
+                        self.assertNotIn("slots", header)
+                    else:
+                        self.assertEqual(header["slots"], slots)
                     self.assertEqual(header["algorithm"], algorithm)
                     self.assertEqual(header["n"], size)
                     self.assertEqual(header["seed"], seed)
                     self.assertEqual(header["generator"], "lcg32-high15-v1")
-                    array = initial.copy()
+                    array = initial + [None] * (slots - size)
+                    pivot = None
                     counts = Counter()
                     for event in events:
                         kind = event["type"]
                         counts[kind] += 1
+                        if kind == "range":
+                            self.assertFalse(legacy)
+                            self.assertLessEqual(0, event["lo"])
+                            self.assertLessEqual(event["lo"], event["hi"])
+                            self.assertLessEqual(event["hi"], size)
+                            continue
                         i = event["i"]
-                        self.assertIn(i, range(size))
+                        self.assertIn(i, range(slots))
                         if kind == "compare":
                             self.assertEqual(event["left"], array[i])
                             j = event["j"]
                             if algorithm == "insertion":
                                 self.assertIsNone(j)
+                            elif algorithm == "quick":
+                                self.assertIsNone(j)
+                                self.assertEqual(event["right"], pivot)
                             else:
-                                self.assertIn(j, range(size))
+                                self.assertIn(j, range(slots))
+                                if algorithm == "merge":
+                                    self.assertGreaterEqual(i, size)
+                                    self.assertGreaterEqual(j, size)
                                 self.assertEqual(event["right"], array[j])
                         elif kind == "swap":
                             j = event["j"]
                             self.assertIn(j, range(size))
                             array[i], array[j] = array[j], array[i]
                         elif kind == "write":
+                            if algorithm == "merge":
+                                source = event["from"]
+                                self.assertIn(source, range(slots))
+                                self.assertEqual(event["value"], array[source])
+                                if i >= size:
+                                    self.assertEqual(i, size + source)
+                                else:
+                                    self.assertGreaterEqual(source, size)
                             array[i] = event["value"]
+                        elif kind == "pivot":
+                            self.assertEqual(algorithm, "quick")
+                            pivot = event["value"]
+                            self.assertEqual(pivot, array[i])
                         else:
                             self.fail(f"unexpected event {kind}")
-                    self.assertEqual(array, sorted(initial))
+                    self.assertEqual(array[:size], sorted(initial))
+                    if size > 1 and not legacy:
+                        self.assertGreater(counts["range"], 0)
+                        if algorithm == "quick":
+                            self.assertGreater(counts["pivot"], 0)
+                            if len(set(initial)) == 1:
+                                self.assertEqual(counts["pivot"], 1)
+                                self.assertEqual(counts["swap"], 0)
+                        if algorithm == "merge":
+                            self.assertNotIn(None, array[size:])
                     self.assertEqual(result, {
                         "type": "result", "sorted": True,
                         "comparisons": counts["compare"],
@@ -88,7 +129,7 @@ class SortTest(unittest.TestCase):
         valid = ("bubble", "--size", "5", "--seed", "42")
         for program in ("benchmark", "trace"):
             for args in (
-                (), ("quick",), ("bubble", "--size", "5"),
+                (), ("unknown", "--size", "1", "--seed", "42"), ("quick",), ("bubble", "--size", "5"),
                 (*valid, "--size", "5"), (*valid, "--seed", "42"),
                 (*valid, "--unknown", "1"), (*valid, "--size"),
                 ("bubble", "--size", "-1", "--seed", "42"),
