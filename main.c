@@ -1,0 +1,248 @@
+#include "sort.h"
+
+#include <errno.h>
+#include <inttypes.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+typedef struct {
+    Algorithm algorithm;
+    const char *name;
+    size_t size;
+    uint32_t seed;
+    size_t repeat;
+} Options;
+
+static void fail(const char *message)
+{
+    fprintf(stderr, "%s\n", message);
+    exit(EXIT_FAILURE);
+}
+
+static uintmax_t decimal(const char *argument, uintmax_t maximum)
+{
+    if (*argument == '\0' || argument[strspn(argument, "0123456789")] != '\0')
+        fail("expected an unsigned decimal integer");
+    errno = 0;
+    uintmax_t number = strtoumax(argument, NULL, 10);
+    if (errno == ERANGE || number > maximum)
+        fail("integer out of range");
+    return number;
+}
+
+static Options parse(int argc, char **argv)
+{
+    Options options = { .repeat = 1 };
+    if (argc < 2)
+        fail("expected algorithm: bubble or insertion");
+    options.name = argv[1];
+    if (strcmp(options.name, "bubble") == 0)
+        options.algorithm = BUBBLE;
+    else if (strcmp(options.name, "insertion") == 0)
+        options.algorithm = INSERTION;
+    else
+        fail("unknown algorithm");
+
+    bool have_size = false;
+    bool have_seed = false;
+#ifndef TRACE_ENABLED
+    bool have_repeat = false;
+#endif
+    for (int i = 2; i < argc; ++i) {
+        const char *flag = argv[i];
+        if (++i == argc)
+            fail("option requires a value");
+        if (strcmp(flag, "--size") == 0 && !have_size) {
+            options.size = decimal(argv[i], SIZE_MAX / sizeof(int));
+            have_size = true;
+        } else if (strcmp(flag, "--seed") == 0 && !have_seed) {
+            options.seed = decimal(argv[i], UINT32_MAX);
+            have_seed = true;
+#ifndef TRACE_ENABLED
+        } else if (strcmp(flag, "--repeat") == 0 && !have_repeat) {
+            options.repeat = decimal(argv[i], SIZE_MAX / sizeof(uint64_t));
+            if (options.repeat == 0)
+                fail("--repeat must be positive");
+            have_repeat = true;
+#endif
+        } else {
+            fail("unknown or duplicate option");
+        }
+    }
+    if (!have_size || !have_seed)
+        fail("--size and --seed are required");
+    return options;
+}
+
+static void *allocate(size_t bytes)
+{
+    void *memory = malloc(bytes ? bytes : 1);
+    if (!memory)
+        fail("allocation failed");
+    return memory;
+}
+
+static void generate(int *array, size_t n, uint32_t state)
+{
+    for (size_t i = 0; i < n; ++i) {
+        state = state * UINT32_C(1664525) + UINT32_C(1013904223);
+        array[i] = (int)(state >> 17);
+    }
+}
+
+static int compare_ints(const void *a, const void *b)
+{
+    int left = *(const int *)a;
+    int right = *(const int *)b;
+    return (left > right) - (left < right);
+}
+
+static void verify(const int *array, const int *expected, size_t n)
+{
+    for (size_t i = 0; i < n; ++i) {
+        if (array[i] != expected[i])
+            fail("sort result differs from reference");
+    }
+}
+
+static void header(Options options)
+{
+    printf("{\"type\":\"header\",\"version\":1,\"algorithm\":\"%s\","
+           "\"n\":%zu,\"seed\":%" PRIu32 ",\"generator\":\"lcg32-high15-v1\"}\n",
+           options.name, options.size, options.seed);
+}
+
+#ifdef TRACE_ENABLED
+enum { EVENT_LIMIT = 1000000 };
+
+typedef struct {
+    EventType type;
+    size_t i, j;
+    int left, right;
+} Event;
+
+static Event *events;
+static size_t count;
+static size_t capacity;
+
+void record(EventType type, size_t i, size_t j, int left, int right)
+{
+    if (count == EVENT_LIMIT)
+        fail("trace event limit exceeded");
+    if (count == capacity) {
+        size_t next = capacity ? capacity * 2 : 256;
+        if (next > EVENT_LIMIT)
+            next = EVENT_LIMIT;
+        Event *grown = realloc(events, next * sizeof(*events));
+        if (!grown)
+            fail("trace allocation failed");
+        events = grown;
+        capacity = next;
+    }
+    events[count++] = (Event){ type, i, j, left, right };
+}
+
+static void run(Options options, const int *initial, int *array, const int *expected)
+{
+    memcpy(array, initial, options.size * sizeof(*array));
+    sort(options.algorithm, array, options.size);
+    verify(array, expected, options.size);
+
+    header(options);
+    printf("{\"type\":\"initial\",\"array\":[");
+    for (size_t i = 0; i < options.size; ++i)
+        printf("%s%d", i ? "," : "", initial[i]);
+    puts("]}");
+
+    size_t comparisons = 0;
+    size_t swaps = 0;
+    size_t writes = 0;
+    for (size_t k = 0; k < count; ++k) {
+        Event e = events[k];
+        switch (e.type) {
+        case COMPARE:
+            ++comparisons;
+            printf("{\"type\":\"compare\",\"i\":%zu,\"j\":", e.i);
+            if (e.j == DETACHED)
+                printf("null");
+            else
+                printf("%zu", e.j);
+            printf(",\"left\":%d,\"right\":%d}\n", e.left, e.right);
+            break;
+        case SWAP:
+            ++swaps;
+            printf("{\"type\":\"swap\",\"i\":%zu,\"j\":%zu}\n", e.i, e.j);
+            break;
+        case WRITE:
+            ++writes;
+            printf("{\"type\":\"write\",\"i\":%zu,\"value\":%d}\n", e.i, e.left);
+            break;
+        }
+    }
+    printf("{\"type\":\"result\",\"comparisons\":%zu,\"swaps\":%zu,"
+           "\"writes\":%zu,\"sorted\":true}\n", comparisons, swaps, writes);
+    free(events);
+}
+#else
+static uint64_t timestamp(void)
+{
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+        fail("monotonic clock failed");
+    return (uint64_t)now.tv_sec * UINT64_C(1000000000) + (uint64_t)now.tv_nsec;
+}
+
+static int compare_times(const void *a, const void *b)
+{
+    uint64_t left = *(const uint64_t *)a;
+    uint64_t right = *(const uint64_t *)b;
+    return (left > right) - (left < right);
+}
+
+static void run(Options options, const int *initial, int *array, const int *expected)
+{
+    uint64_t *times = allocate(options.repeat * sizeof(*times));
+    for (size_t i = 0; i < options.repeat; ++i) {
+        memcpy(array, initial, options.size * sizeof(*array));
+        uint64_t start = timestamp();
+        sort(options.algorithm, array, options.size);
+        times[i] = timestamp() - start;
+        verify(array, expected, options.size);
+    }
+    qsort(times, options.repeat, sizeof(*times), compare_times);
+    uint64_t median = times[options.repeat / 2];
+    if (options.repeat % 2 == 0) {
+        uint64_t lower = times[options.repeat / 2 - 1];
+        median = lower + (median - lower) / 2;
+    }
+
+    header(options);
+    printf("{\"type\":\"result\",\"elapsed_ns\":%" PRIu64 ",\"repeat\":%zu,"
+           "\"sorted\":true}\n", median, options.repeat);
+    free(times);
+}
+#endif
+
+int main(int argc, char **argv)
+{
+    Options options = parse(argc, argv);
+    size_t bytes = options.size * sizeof(int);
+    int *initial = allocate(bytes);
+    int *array = allocate(bytes);
+    int *expected = allocate(bytes);
+    generate(initial, options.size, options.seed);
+    memcpy(expected, initial, bytes);
+    qsort(expected, options.size, sizeof(*expected), compare_ints);
+
+    run(options, initial, array, expected);
+
+    free(expected);
+    free(array);
+    free(initial);
+    if (fflush(stdout) == EOF || ferror(stdout))
+        fail("output failed");
+    return EXIT_SUCCESS;
+}
