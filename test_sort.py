@@ -192,6 +192,81 @@ class SortTest(unittest.TestCase):
                     "swaps": 0, "writes": counts["write"],
                 })
 
+    def test_intro_phases_and_trace_replay(self):
+        cases = (
+            (0, 0, set()),
+            (1, 42, set()),
+            (2, 24912, {"insertion"}),
+            (32, 42, {"insertion"}),
+            (33, 42, {"partition", "insertion"}),
+            (512, 532, {"partition", "insertion", "heap"}),
+        )
+        for size, seed, expected_phases in cases:
+            with self.subTest(size=size, seed=seed):
+                args = ("intro", "--size", str(size), "--seed", str(seed))
+                header, start, *events, result = self.records("trace", *args)
+                self.assertEqual(header["version"], 2)
+                self.assertEqual(header["slots"], size)
+                measured_header, measured = self.records("benchmark", *args)
+                self.assertEqual(measured_header, header)
+                self.assertTrue(measured["sorted"])
+
+                array = start["array"].copy()
+                phases = set()
+                counts = Counter()
+                saw_offset_heap = False
+                active = range(0)
+                phase = None
+                pivot = None
+                for event in events:
+                    kind = event["type"]
+                    counts[kind] += 1
+                    if kind == "range":
+                        lo, hi = event["lo"], event["hi"]
+                        self.assertTrue(0 <= lo < hi <= size)
+                        active = range(lo, hi)
+                        phase = event["phase"]
+                        phases.add(phase)
+                        if phase == "insertion":
+                            self.assertLessEqual(len(active), 32)
+                        if phase == "heap" and lo > 0 and len(active) > 32:
+                            saw_offset_heap = True
+                        continue
+                    i = event["i"]
+                    self.assertIn(i, active)
+                    if kind == "pivot":
+                        self.assertEqual(phase, "partition")
+                        pivot = event["value"]
+                        self.assertEqual(pivot, array[i])
+                    elif kind == "compare":
+                        self.assertEqual(event["left"], array[i])
+                        j = event["j"]
+                        if phase == "heap":
+                            self.assertIn(j, active)
+                            self.assertEqual(event["right"], array[j])
+                        else:
+                            self.assertIsNone(j)
+                            if phase == "partition":
+                                self.assertEqual(event["right"], pivot)
+                    elif kind == "swap":
+                        j = event["j"]
+                        self.assertIn(j, active)
+                        array[i], array[j] = array[j], array[i]
+                    elif kind == "write":
+                        self.assertEqual(phase, "insertion")
+                        array[i] = event["value"]
+                    else:
+                        self.fail(f"unexpected intro event {kind}")
+                self.assertEqual(phases, expected_phases)
+                if "heap" in expected_phases:
+                    self.assertTrue(saw_offset_heap)
+                self.assertEqual(array, sorted(start["array"]))
+                self.assertEqual(result, {
+                    "type": "result", "sorted": True,
+                    "comparisons": counts["compare"],
+                    "swaps": counts["swap"], "writes": counts["write"],
+                })
+
     def assert_rejected(self, program, *args):
         process = invoke(program, *args)
         self.assertNotEqual(process.returncode, 0)

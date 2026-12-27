@@ -68,84 +68,132 @@ exchange(int *array, size_t i, size_t j)
 }
 
 static void
-sift_down(int *array, size_t root, size_t end)
+sift_down(int *array, size_t lo, size_t root, size_t n)
 {
     size_t child;
+    size_t parent;
 
-    while (root < end / 2) {
-        child = 2 * root + 1;
-        if (child + 1 < end) {
+    while (root < n / 2) {
+        child = lo + 2 * root + 1;
+        if (child + 1 < lo + n) {
             RECORD(COMPARE, child, child + 1, array[child], array[child + 1]);
             if (array[child] < array[child + 1]) {
                 ++child;
             }
         }
-        RECORD(COMPARE, root, child, array[root], array[child]);
-        if (array[root] >= array[child]) {
+        parent = lo + root;
+        RECORD(COMPARE, parent, child, array[parent], array[child]);
+        if (array[parent] >= array[child]) {
             break;
         }
-        exchange(array, root, child);
-        root = child;
+        exchange(array, parent, child);
+        root = child - lo;
     }
 }
 
 static void
-heap(int *array, size_t n)
+heap(int *array, size_t lo, size_t hi)
 {
     size_t i;
     size_t end;
 
-    RECORD(RANGE, 0, n, 0, 0);
-    for (i = n / 2; i > 0; --i) {
-        sift_down(array, i - 1, n);
+    RECORD(RANGE, lo, hi, PHASE_HEAP, 0);
+    for (i = (hi - lo) / 2; i > 0; --i) {
+        sift_down(array, lo, i - 1, hi - lo);
     }
-    for (end = n; end > 1; --end) {
-        exchange(array, 0, end - 1);
-        RECORD(RANGE, 0, end - 1, 0, 0);
-        sift_down(array, 0, end - 1);
+    for (end = hi; end - lo > 1; --end) {
+        exchange(array, lo, end - 1);
+        RECORD(RANGE, lo, end - 1, PHASE_HEAP, 0);
+        sift_down(array, lo, 0, end - 1 - lo);
     }
+}
+
+typedef struct {
+    size_t less;
+    size_t greater;
+} Partition;
+
+static Partition
+partition(int *array, size_t lo, size_t hi)
+{
+    size_t pivot_index = lo + (hi - lo) / 2;
+    int pivot = array[pivot_index];
+    Partition split = { lo, hi };
+    size_t scan = lo;
+
+    RECORD(RANGE, lo, hi, PHASE_PARTITION, 0);
+    RECORD(PIVOT, pivot_index, 0, pivot, 0);
+    while (scan < split.greater) {
+        RECORD(COMPARE, scan, DETACHED, array[scan], pivot);
+        if (array[scan] < pivot) {
+            exchange(array, split.less, scan);
+            ++split.less;
+            ++scan;
+        } else if (array[scan] > pivot) {
+            --split.greater;
+            exchange(array, scan, split.greater);
+        } else {
+            ++scan;
+        }
+    }
+    return split;
 }
 
 static void
 quick(int *array, size_t lo, size_t hi)
 {
-    size_t pivot_index;
-    int pivot;
-    size_t less;
-    size_t scan;
-    size_t greater;
+    Partition split;
 
     while (hi - lo > 1) {
-        pivot_index = lo + (hi - lo) / 2;
-        pivot = array[pivot_index];
-        RECORD(RANGE, lo, hi, 0, 0);
-        RECORD(PIVOT, pivot_index, 0, pivot, 0);
-
-        less = lo;
-        scan = lo;
-        greater = hi;
-        while (scan < greater) {
-            RECORD(COMPARE, scan, DETACHED, array[scan], pivot);
-            if (array[scan] < pivot) {
-                exchange(array, less, scan);
-                ++less;
-                ++scan;
-            } else if (array[scan] > pivot) {
-                --greater;
-                exchange(array, scan, greater);
-            } else {
-                ++scan;
-            }
-        }
-
-        if (less - lo < hi - greater) {
-            quick(array, lo, less);
-            lo = greater;
+        split = partition(array, lo, hi);
+        if (split.less - lo < hi - split.greater) {
+            quick(array, lo, split.less);
+            lo = split.greater;
         } else {
-            quick(array, greater, hi);
-            hi = less;
+            quick(array, split.greater, hi);
+            hi = split.less;
         }
     }
+}
+
+enum { INSERTION_THRESHOLD = 32 };
+
+static void
+intro(int *array, size_t lo, size_t hi, size_t depth)
+{
+    Partition split;
+
+    while (hi - lo > INSERTION_THRESHOLD) {
+        if (depth == 0) {
+            heap(array, lo, hi);
+            return;
+        }
+        --depth;
+        split = partition(array, lo, hi);
+        if (split.less - lo < hi - split.greater) {
+            intro(array, lo, split.less, depth);
+            lo = split.greater;
+        } else {
+            intro(array, split.greater, hi, depth);
+            hi = split.less;
+        }
+    }
+    if (hi - lo > 1) {
+        RECORD(RANGE, lo, hi, PHASE_INSERTION, 0);
+        insertion(array, lo, hi);
+    }
+}
+
+static size_t
+depth_limit(size_t n)
+{
+    size_t depth = 0;
+
+    while (n > 1) {
+        n /= 2;
+        depth += 2;
+    }
+    return depth;
 }
 
 static void
@@ -195,8 +243,6 @@ merge(int *array, size_t n, size_t lo, size_t hi)
     merge_ranges(array, n, lo, mid, hi);
 }
 
-enum { HYBRID_THRESHOLD = 32 };
-
 static void
 hybrid(int *array, size_t n, size_t lo, size_t hi)
 {
@@ -205,7 +251,7 @@ hybrid(int *array, size_t n, size_t lo, size_t hi)
     if (hi - lo < 2) {
         return;
     }
-    if (hi - lo <= HYBRID_THRESHOLD) {
+    if (hi - lo <= INSERTION_THRESHOLD) {
         RECORD(RANGE, lo, hi, 0, 0);
         insertion(array, lo, hi);
         return;
@@ -227,7 +273,7 @@ sort(Algorithm algorithm, int *array, size_t n)
         insertion(array, 0, n);
         break;
     case HEAP:
-        heap(array, n);
+        heap(array, 0, n);
         break;
     case QUICK:
         quick(array, 0, n);
@@ -237,6 +283,9 @@ sort(Algorithm algorithm, int *array, size_t n)
         break;
     case HYBRID:
         hybrid(array, n, 0, n);
+        break;
+    case INTRO:
+        intro(array, 0, n, depth_limit(n));
         break;
     }
 }

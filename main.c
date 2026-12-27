@@ -58,7 +58,7 @@ parse(int argc, char **argv)
     const char *flag;
 
     if (argc < 2) {
-        fail("expected algorithm: bubble, insertion, heap, quick, merge, or hybrid");
+        fail("expected algorithm: bubble, insertion, heap, quick, merge, hybrid, or intro");
     }
     options.name = argv[1];
     if (strcmp(options.name, "bubble") == 0) {
@@ -73,6 +73,8 @@ parse(int argc, char **argv)
         options.algorithm = MERGE;
     } else if (strcmp(options.name, "hybrid") == 0) {
         options.algorithm = HYBRID;
+    } else if (strcmp(options.name, "intro") == 0) {
+        options.algorithm = INTRO;
     } else {
         fail("unknown algorithm");
     }
@@ -170,6 +172,12 @@ header(Options options)
 #ifdef TRACE_ENABLED
 enum { EVENT_LIMIT = 1000000 };
 
+static const char *const phase_names[] = {
+    [PHASE_PARTITION] = "partition",
+    [PHASE_INSERTION] = "insertion",
+    [PHASE_HEAP] = "heap",
+};
+
 typedef struct {
     EventType type;
     size_t i, j;
@@ -258,7 +266,11 @@ run(Options options, const int *initial, int *array, const int *expected)
             puts("}");
             break;
         case RANGE:
-            printf("{\"type\":\"range\",\"lo\":%zu,\"hi\":%zu}\n", e.i, e.j);
+            printf("{\"type\":\"range\",\"lo\":%zu,\"hi\":%zu", e.i, e.j);
+            if (options.algorithm == INTRO) {
+                printf(",\"phase\":\"%s\"", phase_names[e.left]);
+            }
+            puts("}");
             break;
         case PIVOT:
             printf("{\"type\":\"pivot\",\"i\":%zu,\"value\":%d}\n", e.i, e.left);

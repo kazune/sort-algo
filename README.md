@@ -1,6 +1,6 @@
 # ソートアルゴリズムの計測とトレース
 
-C で実装した6種類のソートを、同じ入力で計測したり、操作を NDJSON として記録したりできます。
+C で実装した7種類のソートを、同じ入力で計測したり、操作を NDJSON として記録したりできます。
 出力は、別のプログラムで集計または再生できます。
 
 ## ビルドと実行
@@ -14,6 +14,7 @@ make test
 ./benchmark quick --size 10000 --seed 42 --repeat 10
 ./trace merge --size 8 --seed 42 > merge.ndjson
 ./trace hybrid --size 33 --seed 42 > hybrid.ndjson
+./trace intro --size 512 --seed 532 > intro.ndjson
 ```
 
 | アルゴリズム引数 | ソート方式 |
@@ -24,6 +25,9 @@ make test
 | `quick` | 中央の要素をピボットに選ぶ3分割クイックソート |
 | `merge` | 補助領域を使う安定なマージソート |
 | `hybrid` | 32要素以下の部分区間を挿入ソートで整列する安定なマージソート |
+| `intro` | 32要素以下では挿入ソートを使い、分割の深さが上限に達するとヒープソートに切り替える3分割クイックソート |
+
+`intro` の分割の深さの上限は、入力が2要素以上の場合に `2 * floor(log2(n))` です。
 
 最初にアルゴリズムを指定し、その後にオプションを指定します。
 数値には10進数字のみを使います。
@@ -51,7 +55,7 @@ make test
 `trace` の順序は `header`、`initial`、0件以上の操作イベント、`result` です。
 
 両コマンドの `header` には `version`、`algorithm`、`n`、`seed`、`generator` があり、同じアルゴリズムと入力条件での計測結果とトレースを照合できます。
-`bubble` と `insertion` はバージョン1、`heap`・`quick`・`merge`・`hybrid` はバージョン2です。
+`bubble` と `insertion` はバージョン1、`heap`・`quick`・`merge`・`hybrid`・`intro` はバージョン2です。
 バージョン2には通し添字で参照できる全セル数 `slots` が入り、`merge` と `hybrid` では `2*n`、ほかの方式では `n` です。
 `initial.array` には主配列の `n` 要素が入ります。
 
@@ -63,7 +67,10 @@ make test
 | `swap` | 添字 `i` と `j` の値を交換 |
 | `write` | 添字 `i` に `value` を代入。`merge` と `hybrid` の `from` はコピー元の通し添字。退避したキーを書き戻す場合は `null` |
 | `range` | `[lo, hi)` が処理範囲。`heap` では有効なヒープ、`quick` では分割対象、`merge` では併合対象、`hybrid` では挿入ソートまたは併合の対象 |
-| `pivot` | `quick` のピボットの選択時点の添字 `i` と値 `value` |
+| `pivot` | `quick` と `intro` のピボットの選択時点の添字 `i` と値 `value` |
+
+`intro` の `range.phase` は、ピボットによる分割なら `partition`、挿入ソートなら `insertion`、ヒープソートなら `heap` です。
+`heap` のフェーズでは、有効なヒープが縮むたびに範囲を出力します。
 
 トレースを再生するには、初期配列に `swap` と `write` を記録順に適用します。
 `merge` と `hybrid` の主配列は `[0, n)`、補助領域は `[n, 2*n)` です。

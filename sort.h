@@ -3,10 +3,11 @@
 
 #include <stddef.h>
 
-typedef enum { BUBBLE, INSERTION, HEAP, QUICK, MERGE, HYBRID } Algorithm;
+typedef enum { BUBBLE, INSERTION, HEAP, QUICK, MERGE, HYBRID, INTRO } Algorithm;
 
 #ifdef TRACE_ENABLED
 typedef enum { COMPARE, SWAP, WRITE, RANGE, PIVOT } EventType;
+typedef enum { PHASE_PARTITION, PHASE_INSERTION, PHASE_HEAP } TracePhase;
 #define DETACHED ((size_t)-1)
 void
 record(EventType type, size_t i, size_t j, int left, int right);
