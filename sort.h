@@ -3,7 +3,7 @@
 
 #include <stddef.h>
 
-typedef enum { BUBBLE, INSERTION, HEAP, QUICK, MERGE, MERGE_BOTTOM_UP, HYBRID, INTRO } Algorithm;
+typedef enum { BUBBLE, INSERTION, HEAP, QUICK, MERGE, MERGE_BOTTOM_UP, HYBRID, HYBRID_BOTTOM_UP, INTRO } Algorithm;
 
 #ifdef TRACE_ENABLED
 typedef enum { COMPARE, SWAP, WRITE, RANGE, PIVOT } EventType;
@@ -16,7 +16,7 @@ record(EventType type, size_t i, size_t j, int left, int right);
 #define RECORD(...) ((void)0)
 #endif /* #ifdef TRACE_ENABLED */
 
-/* MERGE, MERGE_BOTTOM_UP, and HYBRID use array[n..2*n) as workspace. */
+/* Both merge variants and both hybrid variants use array[n..2*n) as workspace. */
 void
 sort(Algorithm algorithm, int *array, size_t n);
 

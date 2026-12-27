@@ -244,14 +244,13 @@ merge(int *array, size_t n, size_t lo, size_t hi)
 }
 
 static void
-merge_bottom_up(int *array, size_t n)
+merge_passes(int *array, size_t n, size_t width)
 {
-    size_t width;
     size_t lo;
     size_t mid;
     size_t hi;
 
-    for (width = 1; width < n; width *= 2) {
+    for (; width < n; width *= 2) {
         lo = 0;
         while (n - lo > width) {
             mid = lo + width;
@@ -281,6 +280,20 @@ hybrid(int *array, size_t n, size_t lo, size_t hi)
     merge_ranges(array, n, lo, mid, hi);
 }
 
+static void
+hybrid_bottom_up(int *array, size_t n)
+{
+    size_t lo;
+    size_t hi;
+
+    for (lo = 0; n - lo > 1; lo = hi) {
+        hi = n - lo < INSERTION_THRESHOLD ? n : lo + INSERTION_THRESHOLD;
+        RECORD(RANGE, lo, hi, 0, 0);
+        insertion(array, lo, hi);
+    }
+    merge_passes(array, n, INSERTION_THRESHOLD);
+}
+
 void
 sort(Algorithm algorithm, int *array, size_t n)
 {
@@ -301,10 +314,13 @@ sort(Algorithm algorithm, int *array, size_t n)
         merge(array, n, 0, n);
         break;
     case MERGE_BOTTOM_UP:
-        merge_bottom_up(array, n);
+        merge_passes(array, n, 1);
         break;
     case HYBRID:
         hybrid(array, n, 0, n);
+        break;
+    case HYBRID_BOTTOM_UP:
+        hybrid_bottom_up(array, n);
         break;
     case INTRO:
         intro(array, 0, n, depth_limit(n));

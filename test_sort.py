@@ -138,78 +138,93 @@ class SortTest(unittest.TestCase):
                 self.assertEqual(result["writes"], 2 * sum(hi - lo for lo, hi in expected))
 
     def test_hybrid_threshold_and_trace_indices(self):
-        cases = (
+        common = (
             (0, []),
             (1, []),
             (31, [(0, 31)]),
             (32, [(0, 32)]),
-            (33, [(0, 16), (16, 33), (0, 33)]),
+            (64, [(0, 32), (32, 64), (0, 64)]),
         )
-        for size, expected_ranges in cases:
-            with self.subTest(size=size):
-                args = ("hybrid", "--size", str(size), "--seed", "42")
-                header, start, *events, result = self.records("trace", *args)
-                self.assertEqual(header["version"], 2)
-                self.assertEqual(header["slots"], 2 * size)
-                measured_header, measured = self.records("benchmark", *args)
-                self.assertEqual(measured_header, header)
-                self.assertTrue(measured["sorted"])
+        cases = {
+            "hybrid": common + (
+                (33, [(0, 16), (16, 33), (0, 33)]),
+                (65, [(0, 32), (32, 48), (48, 65), (32, 65), (0, 65)]),
+            ),
+            "hybrid-bottom-up": common + (
+                (33, [(0, 32), (0, 33)]),
+                (65, [(0, 32), (32, 64), (0, 64), (0, 65)]),
+                (96, [(0, 32), (32, 64), (64, 96), (0, 64), (0, 96)]),
+            ),
+        }
+        for algorithm, algorithm_cases in cases.items():
+            for size, expected_ranges in algorithm_cases:
+                self.check_hybrid_trace(algorithm, size, expected_ranges)
 
-                initial = start["array"]
-                array = initial + [None] * size
-                ranges = []
-                counts = Counter()
-                for event in events:
-                    kind = event["type"]
-                    counts[kind] += 1
-                    if kind == "range":
-                        lo, hi = event["lo"], event["hi"]
-                        ranges.append((lo, hi))
-                        continue
+    def check_hybrid_trace(self, algorithm, size, expected_ranges):
+        with self.subTest(algorithm=algorithm, size=size):
+            args = (algorithm, "--size", str(size), "--seed", "42")
+            header, start, *events, result = self.records("trace", *args)
+            self.assertEqual(header["version"], 2)
+            self.assertEqual(header["slots"], 2 * size)
+            measured_header, measured = self.records("benchmark", *args)
+            self.assertEqual(measured_header, header)
+            self.assertTrue(measured["sorted"])
 
-                    i = event["i"]
-                    in_insertion = hi - lo <= 32
-                    main_range = range(lo, hi)
-                    workspace_range = range(size + lo, size + hi)
-                    if kind == "compare":
-                        j = event["j"]
-                        if in_insertion:
-                            self.assertIn(i, main_range)
-                            self.assertIsNone(j)
-                        else:
-                            self.assertIn(i, workspace_range)
-                            self.assertIn(j, workspace_range)
-                            self.assertEqual(event["right"], array[j])
-                        self.assertEqual(event["left"], array[i])
-                    elif kind == "write":
-                        source = event["from"]
-                        if in_insertion:
-                            self.assertIn(i, main_range)
-                            if source is not None:
-                                self.assertEqual(source, i - 1)
-                                self.assertIn(source, main_range)
-                        elif i in workspace_range:
-                            self.assertEqual(source, i - size)
-                            self.assertIn(source, main_range)
-                        else:
-                            self.assertIn(i, main_range)
-                            self.assertIn(source, workspace_range)
-                        if source is not None:
-                            self.assertEqual(event["value"], array[source])
-                        array[i] = event["value"]
+            initial = start["array"]
+            array = initial + [None] * size
+            ranges = []
+            counts = Counter()
+            for event in events:
+                kind = event["type"]
+                counts[kind] += 1
+                if kind == "range":
+                    lo, hi = event["lo"], event["hi"]
+                    ranges.append((lo, hi))
+                    continue
+
+                i = event["i"]
+                in_insertion = hi - lo <= 32
+                main_range = range(lo, hi)
+                workspace_range = range(size + lo, size + hi)
+                if kind == "compare":
+                    j = event["j"]
+                    if in_insertion:
+                        self.assertIn(i, main_range)
+                        self.assertIsNone(j)
                     else:
-                        self.fail(f"unexpected hybrid event {kind}")
-                self.assertEqual(ranges, expected_ranges)
-                self.assertEqual(array[:size], sorted(initial))
-                if size <= 32:
-                    self.assertEqual(array[size:], [None] * size)
+                        self.assertIn(i, workspace_range)
+                        self.assertIn(j, workspace_range)
+                        self.assertEqual(event["right"], array[j])
+                    self.assertEqual(event["left"], array[i])
+                elif kind == "write":
+                    source = event["from"]
+                    if in_insertion:
+                        self.assertIn(i, main_range)
+                        if source is not None:
+                            self.assertEqual(source, i - 1)
+                            self.assertIn(source, main_range)
+                    elif i in workspace_range:
+                        self.assertEqual(source, i - size)
+                        self.assertIn(source, main_range)
+                    else:
+                        self.assertIn(i, main_range)
+                        self.assertIn(source, workspace_range)
+                    if source is not None:
+                        self.assertEqual(event["value"], array[source])
+                    array[i] = event["value"]
                 else:
-                    self.assertNotIn(None, array[size:])
-                self.assertEqual(result, {
-                    "type": "result", "sorted": True,
-                    "comparisons": counts["compare"],
-                    "swaps": 0, "writes": counts["write"],
-                })
+                    self.fail(f"unexpected hybrid event {kind}")
+            self.assertEqual(ranges, expected_ranges)
+            self.assertEqual(array[:size], sorted(initial))
+            if size <= 32:
+                self.assertEqual(array[size:], [None] * size)
+            else:
+                self.assertNotIn(None, array[size:])
+            self.assertEqual(result, {
+                "type": "result", "sorted": True,
+                "comparisons": counts["compare"],
+                "swaps": 0, "writes": counts["write"],
+            })
 
     def test_intro_phases_and_trace_replay(self):
         cases = (
