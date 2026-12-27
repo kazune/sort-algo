@@ -2,17 +2,28 @@
 
 #include <errno.h>
 #include <inttypes.h>
+#include <limits.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
+typedef enum { SET_RAND, SET_UNIQ, SET_EQUAL } InputSet;
+typedef enum { ORDER_GENERATED, ORDER_ASC, ORDER_DESC } InputOrder;
+
+static const char *const set_names[] = { "rand", "uniq", "equal" };
+static const char *const order_names[] = { "generated", "asc", "desc" };
+
 typedef struct {
     Algorithm algorithm;
     const char *name;
     size_t size;
     uint32_t seed;
+    const char *seed_order;
+    InputSet set;
+    InputOrder order;
+    bool describe_input;
     size_t repeat;
 } Options;
 
@@ -51,6 +62,8 @@ parse(int argc, char **argv)
     Options options = { .repeat = 1 };
     bool have_size;
     bool have_seed;
+    bool have_set = false;
+    bool have_order = false;
 #ifndef TRACE_ENABLED
     bool have_repeat;
 #endif /* #ifndef TRACE_ENABLED */
@@ -94,8 +107,35 @@ parse(int argc, char **argv)
                                    slot_multiplier(options.algorithm));
             have_size = true;
         } else if (strcmp(flag, "--seed") == 0 && !have_seed) {
-            options.seed = decimal(argv[i], UINT32_MAX);
+            if (strcmp(argv[i], "asc") == 0 || strcmp(argv[i], "desc") == 0) {
+                options.seed_order = argv[i];
+                options.order = strcmp(argv[i], "asc") == 0 ? ORDER_ASC : ORDER_DESC;
+            } else {
+                options.seed = decimal(argv[i], UINT32_MAX);
+            }
             have_seed = true;
+        } else if (strcmp(flag, "--set") == 0 && !have_set) {
+            if (strcmp(argv[i], "rand") == 0) {
+                options.set = SET_RAND;
+            } else if (strcmp(argv[i], "uniq") == 0) {
+                options.set = SET_UNIQ;
+            } else if (strcmp(argv[i], "equal") == 0) {
+                options.set = SET_EQUAL;
+            } else {
+                fail("--set must be rand, uniq, or equal");
+            }
+            have_set = true;
+        } else if (strcmp(flag, "--order") == 0 && !have_order) {
+            if (strcmp(argv[i], "generated") == 0) {
+                options.order = ORDER_GENERATED;
+            } else if (strcmp(argv[i], "asc") == 0) {
+                options.order = ORDER_ASC;
+            } else if (strcmp(argv[i], "desc") == 0) {
+                options.order = ORDER_DESC;
+            } else {
+                fail("--order must be generated, asc, or desc");
+            }
+            have_order = true;
 #ifndef TRACE_ENABLED
         } else if (strcmp(flag, "--repeat") == 0 && !have_repeat) {
             options.repeat = decimal(argv[i], SIZE_MAX / sizeof(uint64_t));
@@ -111,6 +151,14 @@ parse(int argc, char **argv)
     if (!have_size || !have_seed) {
         fail("--size and --seed are required");
     }
+    options.describe_input = have_set || have_order;
+    if (options.seed_order && options.describe_input) {
+        fail("--set and --order require a numeric seed");
+    }
+    if (options.set == SET_UNIQ && options.size > 0 &&
+        (options.size - 1 > (uintmax_t)INT_MAX || options.size > (uintmax_t)UINT32_MAX)) {
+        fail("--size out of range for --set uniq");
+    }
     return options;
 }
 
@@ -124,14 +172,47 @@ allocate(size_t bytes)
     return memory;
 }
 
+static uint32_t
+next_random(uint32_t state)
+{
+    return state * UINT32_C(1664525) + UINT32_C(1013904223);
+}
+
 static void
-generate(int *array, size_t n, uint32_t state)
+generate(int *array, Options options)
 {
     size_t i;
+    size_t j;
+    uint32_t state = options.seed;
+    uint32_t bucket;
+    int value;
 
-    for (i = 0; i < n; ++i) {
-        state = state * UINT32_C(1664525) + UINT32_C(1013904223);
-        array[i] = (int)(state >> 17);
+    for (i = 0; i < options.size; ++i) {
+        switch (options.set) {
+        case SET_RAND:
+            state = next_random(state);
+            array[i] = (int)(state >> 17);
+            break;
+        case SET_UNIQ:
+            array[i] = (int)i;
+            break;
+        case SET_EQUAL:
+            array[i] = 0;
+            break;
+        }
+    }
+
+    if (options.set == SET_UNIQ && options.order == ORDER_GENERATED) {
+        for (i = options.size; i > 1; --i) {
+            bucket = UINT32_MAX / (uint32_t)i;
+            do {
+                state = next_random(state);
+                j = state / bucket;
+            } while (j >= i);
+            value = array[i - 1];
+            array[i - 1] = array[j];
+            array[j] = value;
+        }
     }
 }
 
@@ -161,8 +242,23 @@ header(Options options)
     int version = options.algorithm == BUBBLE || options.algorithm == INSERTION ? 1 : 2;
 
     printf("{\"type\":\"header\",\"version\":%d,\"algorithm\":\"%s\","
-           "\"n\":%zu,\"seed\":%" PRIu32 ",\"generator\":\"lcg32-high15-v1\"",
-           version, options.name, options.size, options.seed);
+           "\"n\":%zu,\"seed\":", version, options.name, options.size);
+    if (options.seed_order) {
+        printf("\"%s\"", options.seed_order);
+    } else {
+        printf("%" PRIu32, options.seed);
+    }
+    if (options.set == SET_UNIQ) {
+        printf(",\"generator\":\"lcg32-fisher-yates-v1\"");
+    } else if (options.set == SET_EQUAL) {
+        printf(",\"generator\":\"constant-zero-v1\"");
+    } else {
+        printf(",\"generator\":\"lcg32-high15-v1\"");
+    }
+    if (options.describe_input) {
+        printf(",\"set\":\"%s\",\"order\":\"%s\"",
+               set_names[options.set], order_names[options.order]);
+    }
     if (version == 2) {
         printf(",\"slots\":%zu", options.size * slot_multiplier(options.algorithm));
     }
@@ -338,9 +434,19 @@ main(int argc, char **argv)
     int *initial = allocate(bytes);
     int *array = allocate(bytes * slot_multiplier(options.algorithm));
     int *expected = allocate(bytes);
-    generate(initial, options.size, options.seed);
+    size_t i;
+
+    generate(initial, options);
     memcpy(expected, initial, bytes);
     qsort(expected, options.size, sizeof(*expected), compare_ints);
+
+    if (options.order == ORDER_ASC) {
+        memcpy(initial, expected, bytes);
+    } else if (options.order == ORDER_DESC) {
+        for (i = 0; i < options.size; ++i) {
+            initial[i] = expected[options.size - 1 - i];
+        }
+    }
 
     run(options, initial, array, expected);
 

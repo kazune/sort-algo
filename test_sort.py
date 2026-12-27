@@ -267,6 +267,75 @@ class SortTest(unittest.TestCase):
                     "swaps": counts["swap"], "writes": counts["write"],
                 })
 
+    def test_ordered_seeds(self):
+        for algorithm in ("insertion", "intro"):
+            for size in (0, 1, 64):
+                with self.subTest(algorithm=algorithm, size=size):
+                    args = (algorithm, "--size", str(size), "--seed")
+                    base = self.records("trace", *args, "0")
+                    self.assertEqual(base[0]["seed"], 0)
+                    ascending = sorted(base[1]["array"])
+                    for mode, expected in (
+                        ("asc", ascending), ("desc", ascending[::-1])
+                    ):
+                        header, initial, *events, result = self.records(
+                            "trace", *args, mode
+                        )
+                        self.assertEqual(header, {**base[0], "seed": mode})
+                        self.assertEqual(initial["array"], expected)
+                        array = expected.copy()
+                        for event in events:
+                            if event["type"] == "swap":
+                                i, j = event["i"], event["j"]
+                                array[i], array[j] = array[j], array[i]
+                            elif event["type"] == "write":
+                                array[event["i"]] = event["value"]
+                        self.assertEqual(array, ascending)
+                        self.assertTrue(result["sorted"])
+                        benchmark_header, measured = self.records(
+                            "benchmark", *args, mode
+                        )
+                        self.assertEqual(benchmark_header, header)
+                        self.assertTrue(measured["sorted"])
+
+    def test_input_set_and_order(self):
+        for size in (0, 1, 40):
+            args = ("intro", "--size", str(size), "--seed", "42")
+            random_values = self.records("trace", *args)[1]["array"]
+            for input_set, values in (
+                ("rand", random_values), ("uniq", list(range(size))), ("equal", [0] * size)
+            ):
+                for order in ("generated", "asc", "desc"):
+                    with self.subTest(size=size, input_set=input_set, order=order):
+                        options = (*args, "--set", input_set, "--order", order)
+                        header, initial, *events, result = self.records("trace", *options)
+                        self.assertEqual(header["seed"], 42)
+                        self.assertEqual(header["set"], input_set)
+                        self.assertEqual(header["order"], order)
+                        self.assertEqual(self.records("benchmark", *options)[0], header)
+                        self.assertEqual(self.records("trace", *options)[1], initial)
+                        if order == "generated" and input_set == "uniq":
+                            self.assertEqual(sorted(initial["array"]), values)
+                            if size > 1:
+                                self.assertNotEqual(initial["array"], values)
+                        elif order == "generated":
+                            self.assertEqual(initial["array"], values)
+                        else:
+                            self.assertEqual(
+                                initial["array"], sorted(values, reverse=order == "desc")
+                            )
+                        self.assertTrue(result["sorted"])
+
+        for extra in (
+            ("--set", "invalid"), ("--order", "invalid"),
+            ("--set", "uniq", "--set", "rand"),
+            ("--order", "asc", "--order", "desc"),
+        ):
+            self.assert_rejected("trace", "intro", "--size", "2", "--seed", "42", *extra)
+        self.assert_rejected(
+            "trace", "intro", "--size", "2", "--seed", "asc", "--order", "desc"
+        )
+
     def assert_rejected(self, program, *args):
         process = invoke(program, *args)
         self.assertNotEqual(process.returncode, 0)
@@ -281,6 +350,8 @@ class SortTest(unittest.TestCase):
                 (), ("unknown", "--size", "1", "--seed", "42"), ("quick",), ("bubble", "--size", "5"),
                 (*valid, "--size", "5"), (*valid, "--seed", "42"),
                 (*valid, "--unknown", "1"), (*valid, "--size"),
+                ("bubble", "--size", "1", "--seed", "ascending"),
+                ("bubble", "--size", "1", "--seed", "asc", "--seed", "desc"),
                 ("bubble", "--size", "-1", "--seed", "42"),
                 ("bubble", "--size", "1", "--seed", "4294967296"),
                 ("bubble", "--size", "1", "--seed", " 42"),
