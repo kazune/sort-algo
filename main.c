@@ -26,11 +26,13 @@ fail(const char *message)
 static uintmax_t
 decimal(const char *argument, uintmax_t maximum)
 {
+    uintmax_t number;
+
     if (*argument == '\0' || argument[strspn(argument, "0123456789")] != '\0') {
         fail("expected an unsigned decimal integer");
     }
     errno = 0;
-    uintmax_t number = strtoumax(argument, NULL, 10);
+    number = strtoumax(argument, NULL, 10);
     if (errno == ERANGE || number > maximum) {
         fail("integer out of range");
     }
@@ -41,6 +43,14 @@ static Options
 parse(int argc, char **argv)
 {
     Options options = { .repeat = 1 };
+    bool have_size;
+    bool have_seed;
+#ifndef TRACE_ENABLED
+    bool have_repeat;
+#endif
+    int i;
+    const char *flag;
+
     if (argc < 2) {
         fail("expected algorithm: bubble or insertion");
     }
@@ -53,13 +63,13 @@ parse(int argc, char **argv)
         fail("unknown algorithm");
     }
 
-    bool have_size = false;
-    bool have_seed = false;
+    have_size = false;
+    have_seed = false;
 #ifndef TRACE_ENABLED
-    bool have_repeat = false;
+    have_repeat = false;
 #endif
-    for (int i = 2; i < argc; ++i) {
-        const char *flag = argv[i];
+    for (i = 2; i < argc; ++i) {
+        flag = argv[i];
         if (++i == argc) {
             fail("option requires a value");
         }
@@ -100,7 +110,9 @@ allocate(size_t bytes)
 static void
 generate(int *array, size_t n, uint32_t state)
 {
-    for (size_t i = 0; i < n; ++i) {
+    size_t i;
+
+    for (i = 0; i < n; ++i) {
         state = state * UINT32_C(1664525) + UINT32_C(1013904223);
         array[i] = (int)(state >> 17);
     }
@@ -117,7 +129,9 @@ compare_ints(const void *a, const void *b)
 static void
 verify(const int *array, const int *expected, size_t n)
 {
-    for (size_t i = 0; i < n; ++i) {
+    size_t i;
+
+    for (i = 0; i < n; ++i) {
         if (array[i] != expected[i]) {
             fail("sort result differs from reference");
         }
@@ -148,15 +162,18 @@ static size_t capacity;
 void
 record(EventType type, size_t i, size_t j, int left, int right)
 {
+    size_t next;
+    Event *grown;
+
     if (count == EVENT_LIMIT) {
         fail("trace event limit exceeded");
     }
     if (count == capacity) {
-        size_t next = capacity ? capacity * 2 : 256;
+        next = capacity ? capacity * 2 : 256;
         if (next > EVENT_LIMIT) {
             next = EVENT_LIMIT;
         }
-        Event *grown = realloc(events, next * sizeof(*events));
+        grown = realloc(events, next * sizeof(*events));
         if (!grown) {
             fail("trace allocation failed");
         }
@@ -169,22 +186,29 @@ record(EventType type, size_t i, size_t j, int left, int right)
 static void
 run(Options options, const int *initial, int *array, const int *expected)
 {
+    size_t i;
+    size_t k;
+    size_t comparisons;
+    size_t swaps;
+    size_t writes;
+    Event e;
+
     memcpy(array, initial, options.size * sizeof(*array));
     sort(options.algorithm, array, options.size);
     verify(array, expected, options.size);
 
     header(options);
     printf("{\"type\":\"initial\",\"array\":[");
-    for (size_t i = 0; i < options.size; ++i) {
+    for (i = 0; i < options.size; ++i) {
         printf("%s%d", i ? "," : "", initial[i]);
     }
     puts("]}");
 
-    size_t comparisons = 0;
-    size_t swaps = 0;
-    size_t writes = 0;
-    for (size_t k = 0; k < count; ++k) {
-        Event e = events[k];
+    comparisons = 0;
+    swaps = 0;
+    writes = 0;
+    for (k = 0; k < count; ++k) {
+        e = events[k];
         switch (e.type) {
         case COMPARE:
             ++comparisons;
@@ -233,17 +257,22 @@ static void
 run(Options options, const int *initial, int *array, const int *expected)
 {
     uint64_t *times = allocate(options.repeat * sizeof(*times));
-    for (size_t i = 0; i < options.repeat; ++i) {
+    size_t i;
+    uint64_t start;
+    uint64_t median;
+    uint64_t lower;
+
+    for (i = 0; i < options.repeat; ++i) {
         memcpy(array, initial, options.size * sizeof(*array));
-        uint64_t start = timestamp();
+        start = timestamp();
         sort(options.algorithm, array, options.size);
         times[i] = timestamp() - start;
         verify(array, expected, options.size);
     }
     qsort(times, options.repeat, sizeof(*times), compare_times);
-    uint64_t median = times[options.repeat / 2];
+    median = times[options.repeat / 2];
     if (options.repeat % 2 == 0) {
-        uint64_t lower = times[options.repeat / 2 - 1];
+        lower = times[options.repeat / 2 - 1];
         median = lower + (median - lower) / 2;
     }
 
