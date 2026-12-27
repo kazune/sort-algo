@@ -26,12 +26,14 @@ fail(const char *message)
 static uintmax_t
 decimal(const char *argument, uintmax_t maximum)
 {
-    if (*argument == '\0' || argument[strspn(argument, "0123456789")] != '\0')
+    if (*argument == '\0' || argument[strspn(argument, "0123456789")] != '\0') {
         fail("expected an unsigned decimal integer");
+    }
     errno = 0;
     uintmax_t number = strtoumax(argument, NULL, 10);
-    if (errno == ERANGE || number > maximum)
+    if (errno == ERANGE || number > maximum) {
         fail("integer out of range");
+    }
     return number;
 }
 
@@ -39,15 +41,17 @@ static Options
 parse(int argc, char **argv)
 {
     Options options = { .repeat = 1 };
-    if (argc < 2)
+    if (argc < 2) {
         fail("expected algorithm: bubble or insertion");
+    }
     options.name = argv[1];
-    if (strcmp(options.name, "bubble") == 0)
+    if (strcmp(options.name, "bubble") == 0) {
         options.algorithm = BUBBLE;
-    else if (strcmp(options.name, "insertion") == 0)
+    } else if (strcmp(options.name, "insertion") == 0) {
         options.algorithm = INSERTION;
-    else
+    } else {
         fail("unknown algorithm");
+    }
 
     bool have_size = false;
     bool have_seed = false;
@@ -56,8 +60,9 @@ parse(int argc, char **argv)
 #endif
     for (int i = 2; i < argc; ++i) {
         const char *flag = argv[i];
-        if (++i == argc)
+        if (++i == argc) {
             fail("option requires a value");
+        }
         if (strcmp(flag, "--size") == 0 && !have_size) {
             options.size = decimal(argv[i], SIZE_MAX / sizeof(int));
             have_size = true;
@@ -67,16 +72,18 @@ parse(int argc, char **argv)
 #ifndef TRACE_ENABLED
         } else if (strcmp(flag, "--repeat") == 0 && !have_repeat) {
             options.repeat = decimal(argv[i], SIZE_MAX / sizeof(uint64_t));
-            if (options.repeat == 0)
+            if (options.repeat == 0) {
                 fail("--repeat must be positive");
+            }
             have_repeat = true;
 #endif
         } else {
             fail("unknown or duplicate option");
         }
     }
-    if (!have_size || !have_seed)
+    if (!have_size || !have_seed) {
         fail("--size and --seed are required");
+    }
     return options;
 }
 
@@ -84,8 +91,9 @@ static void *
 allocate(size_t bytes)
 {
     void *memory = malloc(bytes ? bytes : 1);
-    if (!memory)
+    if (!memory) {
         fail("allocation failed");
+    }
     return memory;
 }
 
@@ -110,8 +118,9 @@ static void
 verify(const int *array, const int *expected, size_t n)
 {
     for (size_t i = 0; i < n; ++i) {
-        if (array[i] != expected[i])
+        if (array[i] != expected[i]) {
             fail("sort result differs from reference");
+        }
     }
 }
 
@@ -139,15 +148,18 @@ static size_t capacity;
 void
 record(EventType type, size_t i, size_t j, int left, int right)
 {
-    if (count == EVENT_LIMIT)
+    if (count == EVENT_LIMIT) {
         fail("trace event limit exceeded");
+    }
     if (count == capacity) {
         size_t next = capacity ? capacity * 2 : 256;
-        if (next > EVENT_LIMIT)
+        if (next > EVENT_LIMIT) {
             next = EVENT_LIMIT;
+        }
         Event *grown = realloc(events, next * sizeof(*events));
-        if (!grown)
+        if (!grown) {
             fail("trace allocation failed");
+        }
         events = grown;
         capacity = next;
     }
@@ -163,8 +175,9 @@ run(Options options, const int *initial, int *array, const int *expected)
 
     header(options);
     printf("{\"type\":\"initial\",\"array\":[");
-    for (size_t i = 0; i < options.size; ++i)
+    for (size_t i = 0; i < options.size; ++i) {
         printf("%s%d", i ? "," : "", initial[i]);
+    }
     puts("]}");
 
     size_t comparisons = 0;
@@ -176,10 +189,11 @@ run(Options options, const int *initial, int *array, const int *expected)
         case COMPARE:
             ++comparisons;
             printf("{\"type\":\"compare\",\"i\":%zu,\"j\":", e.i);
-            if (e.j == DETACHED)
+            if (e.j == DETACHED) {
                 printf("null");
-            else
+            } else {
                 printf("%zu", e.j);
+            }
             printf(",\"left\":%d,\"right\":%d}\n", e.left, e.right);
             break;
         case SWAP:
@@ -201,8 +215,9 @@ static uint64_t
 timestamp(void)
 {
     struct timespec now;
-    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
         fail("monotonic clock failed");
+    }
     return (uint64_t)now.tv_sec * UINT64_C(1000000000) + (uint64_t)now.tv_nsec;
 }
 
@@ -256,7 +271,8 @@ main(int argc, char **argv)
     free(expected);
     free(array);
     free(initial);
-    if (fflush(stdout) == EOF || ferror(stdout))
+    if (fflush(stdout) == EOF || ferror(stdout)) {
         fail("output failed");
+    }
     return EXIT_SUCCESS;
 }

@@ -18,8 +18,9 @@ bubble(int *array, size_t n)
                 swapped = true;
             }
         }
-        if (!swapped)
+        if (!swapped) {
             break;
+        }
     }
 }
 
@@ -31,8 +32,9 @@ insertion(int *array, size_t n)
         size_t j = i;
         while (j > 0) {
             RECORD(COMPARE, j - 1, DETACHED, array[j - 1], key);
-            if (array[j - 1] <= key)
+            if (array[j - 1] <= key) {
                 break;
+            }
             array[j] = array[j - 1];
             RECORD(WRITE, j, 0, array[j], 0);
             --j;
@@ -45,8 +47,9 @@ insertion(int *array, size_t n)
 void
 sort(Algorithm algorithm, int *array, size_t n)
 {
-    if (algorithm == BUBBLE)
+    if (algorithm == BUBBLE) {
         bubble(array, n);
-    else
+    } else {
         insertion(array, n);
+    }
 }
