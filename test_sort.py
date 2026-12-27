@@ -118,6 +118,80 @@ class SortTest(unittest.TestCase):
                         self.assertEqual(measured["repeat"], int(repeat))
                         self.assertGreaterEqual(measured["elapsed_ns"], 0)
 
+    def test_hybrid_threshold_and_trace_indices(self):
+        cases = (
+            (0, []),
+            (1, []),
+            (31, [(0, 31)]),
+            (32, [(0, 32)]),
+            (33, [(0, 16), (16, 33), (0, 33)]),
+        )
+        for size, expected_ranges in cases:
+            with self.subTest(size=size):
+                args = ("hybrid", "--size", str(size), "--seed", "42")
+                header, start, *events, result = self.records("trace", *args)
+                self.assertEqual(header["version"], 2)
+                self.assertEqual(header["slots"], 2 * size)
+                measured_header, measured = self.records("benchmark", *args)
+                self.assertEqual(measured_header, header)
+                self.assertTrue(measured["sorted"])
+
+                initial = start["array"]
+                array = initial + [None] * size
+                ranges = []
+                counts = Counter()
+                for event in events:
+                    kind = event["type"]
+                    counts[kind] += 1
+                    if kind == "range":
+                        lo, hi = event["lo"], event["hi"]
+                        ranges.append((lo, hi))
+                        continue
+
+                    i = event["i"]
+                    in_insertion = hi - lo <= 32
+                    main_range = range(lo, hi)
+                    workspace_range = range(size + lo, size + hi)
+                    if kind == "compare":
+                        j = event["j"]
+                        if in_insertion:
+                            self.assertIn(i, main_range)
+                            self.assertIsNone(j)
+                        else:
+                            self.assertIn(i, workspace_range)
+                            self.assertIn(j, workspace_range)
+                            self.assertEqual(event["right"], array[j])
+                        self.assertEqual(event["left"], array[i])
+                    elif kind == "write":
+                        source = event["from"]
+                        if in_insertion:
+                            self.assertIn(i, main_range)
+                            if source is not None:
+                                self.assertEqual(source, i - 1)
+                                self.assertIn(source, main_range)
+                        elif i in workspace_range:
+                            self.assertEqual(source, i - size)
+                            self.assertIn(source, main_range)
+                        else:
+                            self.assertIn(i, main_range)
+                            self.assertIn(source, workspace_range)
+                        if source is not None:
+                            self.assertEqual(event["value"], array[source])
+                        array[i] = event["value"]
+                    else:
+                        self.fail(f"unexpected hybrid event {kind}")
+                self.assertEqual(ranges, expected_ranges)
+                self.assertEqual(array[:size], sorted(initial))
+                if size <= 32:
+                    self.assertEqual(array[size:], [None] * size)
+                else:
+                    self.assertNotIn(None, array[size:])
+                self.assertEqual(result, {
+                    "type": "result", "sorted": True,
+                    "comparisons": counts["compare"],
+                    "swaps": 0, "writes": counts["write"],
+                })
+
     def assert_rejected(self, program, *args):
         process = invoke(program, *args)
         self.assertNotEqual(process.returncode, 0)
@@ -140,6 +214,7 @@ class SortTest(unittest.TestCase):
                 with self.subTest(program=program, args=args):
                     self.assert_rejected(program, *args)
         self.assert_rejected("trace", *valid, "--repeat", "1")
+        self.assert_rejected("trace", "hybrid", "--size", "-1", "--seed", "42")
         self.assert_rejected("benchmark", *valid, "--repeat", "0")
         self.assert_rejected("benchmark", *valid, "--repeat", "1", "--repeat", "2")
 

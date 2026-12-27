@@ -1,6 +1,6 @@
 # ソートアルゴリズムの計測とトレース
 
-C で実装した5種類のソートを、同じ入力で計測したり、操作を NDJSON として記録したりできます。
+C で実装した6種類のソートを、同じ入力で計測したり、操作を NDJSON として記録したりできます。
 出力は、別のプログラムで集計または再生できます。
 
 ## ビルドと実行
@@ -13,6 +13,7 @@ make
 make test
 ./benchmark quick --size 10000 --seed 42 --repeat 10
 ./trace merge --size 8 --seed 42 > merge.ndjson
+./trace hybrid --size 33 --seed 42 > hybrid.ndjson
 ```
 
 | アルゴリズム引数 | ソート方式 |
@@ -22,13 +23,14 @@ make test
 | `heap` | ヒープソート |
 | `quick` | 中央の要素をピボットに選ぶ3分割クイックソート |
 | `merge` | 補助領域を使う安定なマージソート |
+| `hybrid` | 32要素以下の部分区間を挿入ソートで整列する安定なマージソート |
 
 最初にアルゴリズムを指定し、その後にオプションを指定します。
 数値には10進数字のみを使います。
 
 | オプション | 指定できる値 |
 | --- | --- |
-| `--size` | 必須。0以上で、上限は `SIZE_MAX / sizeof(int)`（`merge` はその半分） |
+| `--size` | 必須。0以上で、上限は `SIZE_MAX / sizeof(int)`（`merge` と `hybrid` はその半分） |
 | `--seed` | 必須。0〜4294967295 |
 | `--repeat` | `benchmark` 専用。1〜`SIZE_MAX / sizeof(uint64_t)`。既定値は1 |
 
@@ -49,8 +51,8 @@ make test
 `trace` の順序は `header`、`initial`、0件以上の操作イベント、`result` です。
 
 両コマンドの `header` には `version`、`algorithm`、`n`、`seed`、`generator` があり、同じアルゴリズムと入力条件での計測結果とトレースを照合できます。
-`bubble` と `insertion` はバージョン1、`heap`・`quick`・`merge` はバージョン2です。
-バージョン2には通し添字で参照できる全セル数 `slots` が入り、`merge` では `2*n`、ほかの方式では `n` です。
+`bubble` と `insertion` はバージョン1、`heap`・`quick`・`merge`・`hybrid` はバージョン2です。
+バージョン2には通し添字で参照できる全セル数 `slots` が入り、`merge` と `hybrid` では `2*n`、ほかの方式では `n` です。
 `initial.array` には主配列の `n` 要素が入ります。
 
 添字は0始まりで、範囲の上端は含みません。
@@ -59,12 +61,12 @@ make test
 | --- | --- |
 | `compare` | `i` と `j` が比較対象の添字、`left` と `right` がその時点の値。退避したキーやピボットを比較する場合は `j` が `null` |
 | `swap` | 添字 `i` と `j` の値を交換 |
-| `write` | 添字 `i` に `value` を代入。`merge` の `from` はコピー元の通し添字 |
-| `range` | `[lo, hi)` が処理範囲。`heap` では有効なヒープ、`quick` では分割対象、`merge` では併合対象 |
+| `write` | 添字 `i` に `value` を代入。`merge` と `hybrid` の `from` はコピー元の通し添字。退避したキーを書き戻す場合は `null` |
+| `range` | `[lo, hi)` が処理範囲。`heap` では有効なヒープ、`quick` では分割対象、`merge` では併合対象、`hybrid` では挿入ソートまたは併合の対象 |
 | `pivot` | `quick` のピボットの選択時点の添字 `i` と値 `value` |
 
 トレースを再生するには、初期配列に `swap` と `write` を記録順に適用します。
-`merge` の主配列は `[0, n)`、補助領域は `[n, 2*n)` です。
+`merge` と `hybrid` の主配列は `[0, n)`、補助領域は `[n, 2*n)` です。
 補助領域のセルは最初は未設定で、たとえば `n = 8` のとき添字 `2` の値を補助領域にコピーする操作は `{"type":"write","i":10,"value":42,"from":2}` と表せます。
 併合では、補助領域上の値を比較し、主配列へ書き戻します。
 

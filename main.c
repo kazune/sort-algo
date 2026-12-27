@@ -39,6 +39,12 @@ decimal(const char *argument, uintmax_t maximum)
     return number;
 }
 
+static size_t
+slot_multiplier(Algorithm algorithm)
+{
+    return algorithm == MERGE || algorithm == HYBRID ? 2 : 1;
+}
+
 static Options
 parse(int argc, char **argv)
 {
@@ -52,7 +58,7 @@ parse(int argc, char **argv)
     const char *flag;
 
     if (argc < 2) {
-        fail("expected algorithm: bubble, insertion, heap, quick, or merge");
+        fail("expected algorithm: bubble, insertion, heap, quick, merge, or hybrid");
     }
     options.name = argv[1];
     if (strcmp(options.name, "bubble") == 0) {
@@ -65,6 +71,8 @@ parse(int argc, char **argv)
         options.algorithm = QUICK;
     } else if (strcmp(options.name, "merge") == 0) {
         options.algorithm = MERGE;
+    } else if (strcmp(options.name, "hybrid") == 0) {
+        options.algorithm = HYBRID;
     } else {
         fail("unknown algorithm");
     }
@@ -81,7 +89,7 @@ parse(int argc, char **argv)
         }
         if (strcmp(flag, "--size") == 0 && !have_size) {
             options.size = decimal(argv[i], SIZE_MAX / sizeof(int) /
-                                   (options.algorithm == MERGE ? 2 : 1));
+                                   slot_multiplier(options.algorithm));
             have_size = true;
         } else if (strcmp(flag, "--seed") == 0 && !have_seed) {
             options.seed = decimal(argv[i], UINT32_MAX);
@@ -154,7 +162,7 @@ header(Options options)
            "\"n\":%zu,\"seed\":%" PRIu32 ",\"generator\":\"lcg32-high15-v1\"",
            version, options.name, options.size, options.seed);
     if (version == 2) {
-        printf(",\"slots\":%zu", options.size * (options.algorithm == MERGE ? 2 : 1));
+        printf(",\"slots\":%zu", options.size * slot_multiplier(options.algorithm));
     }
     puts("}");
 }
@@ -240,8 +248,12 @@ run(Options options, const int *initial, int *array, const int *expected)
         case WRITE:
             ++writes;
             printf("{\"type\":\"write\",\"i\":%zu,\"value\":%d", e.i, e.left);
-            if (options.algorithm == MERGE) {
-                printf(",\"from\":%zu", e.j);
+            if (options.algorithm == MERGE || options.algorithm == HYBRID) {
+                if (e.j == DETACHED) {
+                    printf(",\"from\":null");
+                } else {
+                    printf(",\"from\":%zu", e.j);
+                }
             }
             puts("}");
             break;
@@ -312,7 +324,7 @@ main(int argc, char **argv)
     Options options = parse(argc, argv);
     size_t bytes = options.size * sizeof(int);
     int *initial = allocate(bytes);
-    int *array = allocate(bytes * (options.algorithm == MERGE ? 2 : 1));
+    int *array = allocate(bytes * slot_multiplier(options.algorithm));
     int *expected = allocate(bytes);
     generate(initial, options.size, options.seed);
     memcpy(expected, initial, bytes);

@@ -31,26 +31,26 @@ bubble(int *array, size_t n)
 }
 
 static void
-insertion(int *array, size_t n)
+insertion(int *array, size_t lo, size_t hi)
 {
     size_t i;
     size_t j;
     int key;
 
-    for (i = 1; i < n; ++i) {
+    for (i = lo + 1; i < hi; ++i) {
         key = array[i];
         j = i;
-        while (j > 0) {
+        while (j > lo) {
             RECORD(COMPARE, j - 1, DETACHED, array[j - 1], key);
             if (array[j - 1] <= key) {
                 break;
             }
             array[j] = array[j - 1];
-            RECORD(WRITE, j, 0, array[j], 0);
+            RECORD(WRITE, j, j - 1, array[j], 0);
             --j;
         }
         array[j] = key;
-        RECORD(WRITE, j, 0, key, 0);
+        RECORD(WRITE, j, DETACHED, key, 0);
     }
 }
 
@@ -149,20 +149,12 @@ quick(int *array, size_t lo, size_t hi)
 }
 
 static void
-merge(int *array, size_t n, size_t lo, size_t hi)
+merge_ranges(int *array, size_t n, size_t lo, size_t mid, size_t hi)
 {
-    size_t mid;
     size_t i;
     size_t left;
     size_t right;
     size_t source;
-
-    if (hi - lo < 2) {
-        return;
-    }
-    mid = lo + (hi - lo) / 2;
-    merge(array, n, lo, mid);
-    merge(array, n, mid, hi);
 
     RECORD(RANGE, lo, hi, 0, 0);
     for (i = lo; i < hi; ++i) {
@@ -189,6 +181,41 @@ merge(int *array, size_t n, size_t lo, size_t hi)
     }
 }
 
+static void
+merge(int *array, size_t n, size_t lo, size_t hi)
+{
+    size_t mid;
+
+    if (hi - lo < 2) {
+        return;
+    }
+    mid = lo + (hi - lo) / 2;
+    merge(array, n, lo, mid);
+    merge(array, n, mid, hi);
+    merge_ranges(array, n, lo, mid, hi);
+}
+
+enum { HYBRID_THRESHOLD = 32 };
+
+static void
+hybrid(int *array, size_t n, size_t lo, size_t hi)
+{
+    size_t mid;
+
+    if (hi - lo < 2) {
+        return;
+    }
+    if (hi - lo <= HYBRID_THRESHOLD) {
+        RECORD(RANGE, lo, hi, 0, 0);
+        insertion(array, lo, hi);
+        return;
+    }
+    mid = lo + (hi - lo) / 2;
+    hybrid(array, n, lo, mid);
+    hybrid(array, n, mid, hi);
+    merge_ranges(array, n, lo, mid, hi);
+}
+
 void
 sort(Algorithm algorithm, int *array, size_t n)
 {
@@ -197,7 +224,7 @@ sort(Algorithm algorithm, int *array, size_t n)
         bubble(array, n);
         break;
     case INSERTION:
-        insertion(array, n);
+        insertion(array, 0, n);
         break;
     case HEAP:
         heap(array, n);
@@ -207,6 +234,9 @@ sort(Algorithm algorithm, int *array, size_t n)
         break;
     case MERGE:
         merge(array, n, 0, n);
+        break;
+    case HYBRID:
+        hybrid(array, n, 0, n);
         break;
     }
 }
