@@ -47,7 +47,7 @@ parse(int argc, char **argv)
     bool have_seed;
 #ifndef TRACE_ENABLED
     bool have_repeat;
-#endif
+#endif /* #ifndef TRACE_ENABLED */
     int i;
     const char *flag;
 
@@ -73,7 +73,7 @@ parse(int argc, char **argv)
     have_seed = false;
 #ifndef TRACE_ENABLED
     have_repeat = false;
-#endif
+#endif /* #ifndef TRACE_ENABLED */
     for (i = 2; i < argc; ++i) {
         flag = argv[i];
         if (++i == argc) {
@@ -93,7 +93,7 @@ parse(int argc, char **argv)
                 fail("--repeat must be positive");
             }
             have_repeat = true;
-#endif
+#endif /* #ifndef TRACE_ENABLED */
         } else {
             fail("unknown or duplicate option");
         }
@@ -257,7 +257,7 @@ run(Options options, const int *initial, int *array, const int *expected)
            "\"writes\":%zu,\"sorted\":true}\n", comparisons, swaps, writes);
     free(events);
 }
-#else
+#else /* #ifdef TRACE_ENABLED */
 static uint64_t
 timestamp(void)
 {
@@ -304,7 +304,7 @@ run(Options options, const int *initial, int *array, const int *expected)
            "\"sorted\":true}\n", median, options.repeat);
     free(times);
 }
-#endif
+#endif /* #ifdef TRACE_ENABLED */
 
 int
 main(int argc, char **argv)

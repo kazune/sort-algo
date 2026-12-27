@@ -11,12 +11,12 @@ typedef enum { COMPARE, SWAP, WRITE, RANGE, PIVOT } EventType;
 void
 record(EventType type, size_t i, size_t j, int left, int right);
 #define RECORD(...) record(__VA_ARGS__)
-#else
+#else /* #ifdef TRACE_ENABLED */
 #define RECORD(...) ((void)0)
-#endif
+#endif /* #ifdef TRACE_ENABLED */
 
 /* MERGE uses array[n..2*n) as workspace. */
 void
 sort(Algorithm algorithm, int *array, size_t n);
 
-#endif
+#endif /* #ifndef SORT_H */
