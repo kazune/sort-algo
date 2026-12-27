@@ -2,7 +2,8 @@
 
 #include <stdbool.h>
 
-static void bubble(int *array, size_t n)
+static void
+bubble(int *array, size_t n)
 {
     for (size_t end = n; end > 1; --end) {
         bool swapped = false;
@@ -22,7 +23,8 @@ static void bubble(int *array, size_t n)
     }
 }
 
-static void insertion(int *array, size_t n)
+static void
+insertion(int *array, size_t n)
 {
     for (size_t i = 1; i < n; ++i) {
         int key = array[i];
@@ -40,7 +42,8 @@ static void insertion(int *array, size_t n)
     }
 }
 
-void sort(Algorithm algorithm, int *array, size_t n)
+void
+sort(Algorithm algorithm, int *array, size_t n)
 {
     if (algorithm == BUBBLE)
         bubble(array, n);

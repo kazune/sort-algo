@@ -16,13 +16,15 @@ typedef struct {
     size_t repeat;
 } Options;
 
-static void fail(const char *message)
+static void
+fail(const char *message)
 {
     fprintf(stderr, "%s\n", message);
     exit(EXIT_FAILURE);
 }
 
-static uintmax_t decimal(const char *argument, uintmax_t maximum)
+static uintmax_t
+decimal(const char *argument, uintmax_t maximum)
 {
     if (*argument == '\0' || argument[strspn(argument, "0123456789")] != '\0')
         fail("expected an unsigned decimal integer");
@@ -33,7 +35,8 @@ static uintmax_t decimal(const char *argument, uintmax_t maximum)
     return number;
 }
 
-static Options parse(int argc, char **argv)
+static Options
+parse(int argc, char **argv)
 {
     Options options = { .repeat = 1 };
     if (argc < 2)
@@ -77,7 +80,8 @@ static Options parse(int argc, char **argv)
     return options;
 }
 
-static void *allocate(size_t bytes)
+static void *
+allocate(size_t bytes)
 {
     void *memory = malloc(bytes ? bytes : 1);
     if (!memory)
@@ -85,7 +89,8 @@ static void *allocate(size_t bytes)
     return memory;
 }
 
-static void generate(int *array, size_t n, uint32_t state)
+static void
+generate(int *array, size_t n, uint32_t state)
 {
     for (size_t i = 0; i < n; ++i) {
         state = state * UINT32_C(1664525) + UINT32_C(1013904223);
@@ -93,14 +98,16 @@ static void generate(int *array, size_t n, uint32_t state)
     }
 }
 
-static int compare_ints(const void *a, const void *b)
+static int
+compare_ints(const void *a, const void *b)
 {
     int left = *(const int *)a;
     int right = *(const int *)b;
     return (left > right) - (left < right);
 }
 
-static void verify(const int *array, const int *expected, size_t n)
+static void
+verify(const int *array, const int *expected, size_t n)
 {
     for (size_t i = 0; i < n; ++i) {
         if (array[i] != expected[i])
@@ -108,7 +115,8 @@ static void verify(const int *array, const int *expected, size_t n)
     }
 }
 
-static void header(Options options)
+static void
+header(Options options)
 {
     printf("{\"type\":\"header\",\"version\":1,\"algorithm\":\"%s\","
            "\"n\":%zu,\"seed\":%" PRIu32 ",\"generator\":\"lcg32-high15-v1\"}\n",
@@ -128,7 +136,8 @@ static Event *events;
 static size_t count;
 static size_t capacity;
 
-void record(EventType type, size_t i, size_t j, int left, int right)
+void
+record(EventType type, size_t i, size_t j, int left, int right)
 {
     if (count == EVENT_LIMIT)
         fail("trace event limit exceeded");
@@ -145,7 +154,8 @@ void record(EventType type, size_t i, size_t j, int left, int right)
     events[count++] = (Event){ type, i, j, left, right };
 }
 
-static void run(Options options, const int *initial, int *array, const int *expected)
+static void
+run(Options options, const int *initial, int *array, const int *expected)
 {
     memcpy(array, initial, options.size * sizeof(*array));
     sort(options.algorithm, array, options.size);
@@ -187,7 +197,8 @@ static void run(Options options, const int *initial, int *array, const int *expe
     free(events);
 }
 #else
-static uint64_t timestamp(void)
+static uint64_t
+timestamp(void)
 {
     struct timespec now;
     if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
@@ -195,14 +206,16 @@ static uint64_t timestamp(void)
     return (uint64_t)now.tv_sec * UINT64_C(1000000000) + (uint64_t)now.tv_nsec;
 }
 
-static int compare_times(const void *a, const void *b)
+static int
+compare_times(const void *a, const void *b)
 {
     uint64_t left = *(const uint64_t *)a;
     uint64_t right = *(const uint64_t *)b;
     return (left > right) - (left < right);
 }
 
-static void run(Options options, const int *initial, int *array, const int *expected)
+static void
+run(Options options, const int *initial, int *array, const int *expected)
 {
     uint64_t *times = allocate(options.repeat * sizeof(*times));
     for (size_t i = 0; i < options.repeat; ++i) {
@@ -226,7 +239,8 @@ static void run(Options options, const int *initial, int *array, const int *expe
 }
 #endif
 
-int main(int argc, char **argv)
+int
+main(int argc, char **argv)
 {
     Options options = parse(argc, argv);
     size_t bytes = options.size * sizeof(int);
