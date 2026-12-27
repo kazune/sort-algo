@@ -1,0 +1,57 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+  color: light-dark(#15263a, #e2ebf6);
+  background: light-dark(#f4f7fb, #101824);
+  --surface: light-dark(#fff, #182434);
+  --line: light-dark(#d7e0eb, #354961);
+  --muted: light-dark(#50647a, #a8b8cc);
+  --main: light-dark(#4579ae, #659ad0);
+  --aux: light-dark(#7176a2, #9a9dc2);
+  --compare: light-dark(#a85e00, #ffb75c);
+  --write: light-dark(#007263, #54d3bd);
+  --source: light-dark(#943b7e, #f1a7d9);
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 1540px; margin: auto; padding: clamp(1rem, 3vw, 3rem); }
+h1 { margin: 0; font-size: clamp(1.5rem, 3vw, 2.5rem); }
+h2 { margin: 0; font-size: 1.25rem; }
+#input, #status, .metrics, .operation { color: var(--muted); }
+#status[data-error] { color: light-dark(#a32434, #ff9aab); }
+.controls { display: flex; flex-wrap: wrap; gap: .5rem; }
+button {
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  padding: .5rem .85rem;
+}
+button:enabled { cursor: pointer; }
+button:disabled { opacity: .55; }
+#panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.panel { border: 1px solid var(--line); border-radius: .8rem; background: var(--surface); padding: 1rem; }
+.metrics, .operation { font-size: .875rem; font-variant-numeric: tabular-nums; }
+.chart { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem; }
+.region-label { display: block; font-size: .8rem; color: var(--muted); margin-bottom: .4rem; }
+.bars {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  align-items: end;
+  gap: 1px;
+  height: 11rem;
+  border-bottom: 1px solid var(--line);
+}
+.bar { background: var(--main); min-width: 1px; }
+.aux .bar { background: var(--aux); }
+.bar[data-highlight="compare"] { background: var(--compare); }
+.bar[data-highlight="write"] { background: var(--write); }
+.bar[data-highlight="source"] { background: var(--source); }
+.operation { min-height: 2.8em; }
+@media (max-width: 780px) {
+  #panels { grid-template-columns: 1fr; }
+  .bars { height: 8rem; }
+}
