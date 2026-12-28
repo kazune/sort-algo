@@ -1,4 +1,5 @@
-import { advance, checkPair, initialState, loadSample } from "./replay.mjs";
+import { advance, checkPair, initialState, loadSample, requireValid } from "./replay.mjs";
+import { advanceFiltered, openFiltered } from "./filtered.mjs";
 
 const selectors = [document.querySelector("#left"), document.querySelector("#right")];
 const algorithmNames = new Map([
@@ -7,15 +8,20 @@ const algorithmNames = new Map([
   ["hybrid", "Hybrid"], ["hybrid-bottom-up", "Hybrid Bottom-up"], ["intro", "Intro"],
 ]);
 const phaseNames = { partition: "分割", insertion: "挿入ソート", heap: "ヒープソート" };
+const size = document.querySelector("#size");
 const play = document.querySelector("#play");
 const step = document.querySelector("#step");
 const reset = document.querySelector("#reset");
 const status = document.querySelector("#status");
 const container = document.querySelector("#panels");
-const sampleRoot = new URL("../samples/rand-64-seed-42/", import.meta.url);
+const input = document.querySelector("#input");
 const format = new Intl.NumberFormat("ja-JP");
 let panels = [];
-let timer = null;
+let active;
+let loading = true;
+let playing = false;
+let busy = false;
+let scheduled;
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -36,8 +42,9 @@ function makePanel(sample, position) {
   title.id = `panel-${position}`;
   section.setAttribute("aria-labelledby", title.id);
 
-  const regions = [[0, n, "主配列", "main-array"]];
-  if (slots > n) {
+  const regions = [[0, sample.indices?.length ?? n,
+    sample.indices ? "追跡セル" : "主配列", "main-array"]];
+  if (!sample.indices && slots > n) {
     regions.push([n, slots, "補助領域", "aux"]);
   } else {
     chart.classList.add("single-region");
@@ -51,7 +58,7 @@ function makePanel(sample, position) {
       grid.append(bar);
       bars.push(bar);
     }
-    const range = end > start ? `${start}–${end - 1}` : "空";
+    const range = sample.indices ? "（元の添字）" : `${start}–${end - 1}`;
     region.append(element("span", "region-label", `${label} ${range}`), grid);
     chart.append(region);
   }
@@ -89,132 +96,178 @@ function render(panel) {
   const { sample, state, bars, metrics, operation } = panel;
   const marks = new Map();
   const label = highlight(panel.event, marks);
-  bars.forEach((bar, index) => {
-    const value = state.array[index];
+  bars.forEach((bar, position) => {
+    const index = sample.indices?.[position] ?? position;
+    const value = state.array[position];
     bar.style.height = value === null ? "0" : `max(2px, ${value / panel.maximum * 100}%)`;
     bar.dataset.highlight = marks.get(index) ?? "";
     bar.title = `[${index}] ${value ?? "未設定"}`;
   });
+  const total = sample.events?.length ?? state.result?.visible_events;
+  const progress = total === undefined ? format.format(state.position) :
+    `${format.format(state.position)} / ${format.format(total)}`;
+  const counts = state.result ?? state;
   metrics.textContent = `${format.format(sample.elapsed)} ns（${sample.batches}組の中央値） · ` +
-    `操作 ${format.format(state.position)} / ${format.format(sample.events.length)} · ` +
-    `比較 ${format.format(state.comparisons)} · 交換 ${format.format(state.swaps)} · 書込 ${format.format(state.writes)}`;
+    `${sample.indices ? "表示操作" : "操作"} ${progress} · ` +
+    `${sample.indices ? (state.result ? "全体 " : "表示分 ") : ""}` +
+    `比較 ${format.format(counts.comparisons)} · 交換 ${format.format(counts.swaps)} · 書込 ${format.format(counts.writes)}`;
   const phase = panel.phase ? `${phaseNames[panel.phase]} · ` : "";
   const pivot = panel.pivot === null ? "" : ` · ピボット値 ${panel.pivot}`;
   operation.textContent = phase + label + pivot;
 }
 
 function done() {
-  return panels.every(({ sample, state }) => state.position === sample.events.length);
+  return panels.every(({ sample, state }) => sample.indices ?
+    Boolean(state.result) : state.position === sample.events.length);
 }
 
 function controls() {
-  play.textContent = timer === null ? "再生" : "一時停止";
-  play.disabled = done();
-  step.disabled = timer !== null || done();
-  reset.disabled = panels.every(({ state }) => state.position === 0) && timer === null;
+  play.textContent = playing ? "一時停止" : "再生";
+  play.disabled = loading || (!playing && (busy || done()));
+  step.disabled = loading || playing || busy || done();
+  reset.disabled = loading || (panels.length > 0 &&
+    panels.every(({ state }) => state.position === 0) && !playing && !busy && !status.hasAttribute("data-error"));
 }
 
-function stop() {
-  if (timer !== null) clearInterval(timer);
-  timer = null;
+function errorStatus(error) {
+  playing = false;
+  status.dataset.error = "";
+  status.textContent = `読み込みエラー — ${error.message}`;
 }
 
-function tick(batch) {
-  for (const panel of panels) {
-    for (let i = 0; i < batch; i++) {
-      const event = advance(panel.sample, panel.state);
-      if (!event) break;
-      panel.event = event;
-      if (event.type === "range") {
-        panel.phase = event.phase ?? null;
-        panel.pivot = null;
-      } else if (event.type === "pivot") {
-        panel.pivot = event.value;
-      }
-    }
-    render(panel);
-  }
-  if (done()) {
-    stop();
-    status.textContent = "両方の再生が完了しました。";
-  }
+async function tick(session, automatic) {
+  if (session !== active || loading || busy || (automatic && !playing)) return;
+  busy = true;
   controls();
+
+  try {
+    await Promise.all(panels.map(async panel => {
+      const { sample, state } = panel;
+      const batch = automatic ? (sample.indices ? 1024 : 8) : 1;
+      for (let i = 0; i < batch && session === active && (!automatic || playing); i++) {
+        const event = sample.indices ? await advanceFiltered(sample, state) : advance(sample, state);
+        if (!event || session !== active) break;
+        panel.event = event;
+        if (event.type === "range") {
+          panel.phase = event.phase ?? null;
+          panel.pivot = null;
+        } else if (event.type === "pivot") {
+          panel.pivot = event.value;
+        }
+      }
+      if (session === active) render(panel);
+    }));
+    if (session !== active) return;
+    if (done()) {
+      playing = false;
+      status.textContent = "両方の再生が完了しました。";
+    } else if (!automatic) {
+      status.textContent = "1ステップ進みました。";
+    }
+  } catch (error) {
+    if (session !== active) return;
+    session.abort();
+    errorStatus(error);
+    panels = [];
+  } finally {
+    if (session === active) {
+      busy = false;
+      controls();
+      if (playing) scheduled = setTimeout(() => tick(session, true), size.value === "64" ? 50 : 16);
+    }
+  }
 }
 
 play.addEventListener("click", () => {
-  if (timer !== null) {
-    stop();
-    status.textContent = "一時停止中";
-  } else {
-    status.textContent = "再生中";
-    timer = setInterval(() => tick(8), 50);
-  }
+  clearTimeout(scheduled);
+  playing = !playing;
+  status.textContent = playing ? "再生中" : "一時停止中";
   controls();
+  if (playing) void tick(active, true);
 });
-step.addEventListener("click", () => {
-  status.textContent = "1ステップ進みました。";
-  tick(1);
-});
-reset.addEventListener("click", () => {
-  stop();
-  for (const panel of panels) {
-    panel.state = initialState(panel.sample);
-    panel.event = null;
-    panel.phase = null;
-    panel.pivot = null;
-    render(panel);
-  }
-  status.textContent = "初期状態";
-  controls();
-});
+step.addEventListener("click", () => void tick(active, false));
+reset.addEventListener("click", () => void selectPair());
 
-async function read(name) {
-  const response = await fetch(new URL(name, sampleRoot));
+async function read(root, name, signal) {
+  const response = await fetch(new URL(name, root), { signal });
   if (!response.ok) throw new Error(`${name} を読み込めません（HTTP ${response.status}）。`);
-  return response.text();
+  return response;
 }
 
-try {
-  const samples = await Promise.all([...algorithmNames.keys()].map(async algorithm => {
-    const [benchmark, trace] = await Promise.all([
-      read(`${algorithm}.benchmark.jsonl`), read(`${algorithm}.trace.jsonl`),
-    ]);
-    try {
-      return loadSample(algorithm, benchmark, trace);
-    } catch (error) {
-      throw new Error(`${algorithm}: ${error.message}`);
+async function selectPair() {
+  clearTimeout(scheduled);
+  active?.abort();
+  const session = new AbortController();
+  active = session;
+  playing = false;
+  busy = false;
+  loading = true;
+  panels = [];
+  delete status.dataset.error;
+  status.textContent = "サンプルを読み込み中…";
+  input.textContent = "";
+  container.replaceChildren();
+  controls();
+
+  const large = size.value === "10000";
+  const root = new URL(`../samples/rand-${size.value}-seed-42/`, import.meta.url);
+  try {
+    let decoder;
+    if (large) {
+      try {
+        ({ Decompress: decoder } = await import("https://esm.sh/fzstd@0.1.1"));
+        requireValid(typeof decoder === "function", "Decompress が見つかりません。");
+      } catch (error) {
+        throw new Error(`CDN から Zstandard デコーダーを読み込めません。 ${error.message}`);
+      }
     }
-  }));
-  for (const sample of samples) checkPair([samples[0], sample]);
-  const { n, seed, set, order } = samples[0].header;
-  document.querySelector("#input").textContent =
-    `${format.format(n)} 要素 · seed ${seed} · ${set} · ${order}`;
-  const maximum = samples[0].initial.reduce((max, value) => Math.max(max, value), 1);
-  const byAlgorithm = new Map(samples.map(sample => [sample.header.algorithm, sample]));
-  function selectPair() {
-    stop();
-    container.replaceChildren();
-    panels = selectors.map((selector, index) => {
-      const panel = makePanel(byAlgorithm.get(selector.value), index);
+    if (session !== active) return;
+    const samples = await Promise.all(selectors.map(async selector => {
+      const algorithm = selector.value;
+      const [benchmark, trace] = await Promise.all([
+        read(root, `${algorithm}.benchmark.jsonl`, session.signal).then(response => response.text()),
+        read(root, `${algorithm}.${large ? "trace.filtered.jsonl.zst" : "trace.jsonl"}`, session.signal),
+      ]);
+      if (large) {
+        requireValid(trace.body, "圧縮トレースをストリームとして読み込めません。");
+        return openFiltered(algorithm, benchmark, trace.body, decoder);
+      }
+      return loadSample(algorithm, benchmark, await trace.text());
+    }));
+    if (session !== active) return;
+    checkPair(samples);
+    const { n, seed, set, order } = samples[0].header;
+    input.textContent = `${format.format(n)} 要素 · seed ${seed} · ${set} · ${order}`;
+    const maximum = large ? 32767 : Math.max(1, ...samples[0].initial);
+    panels = samples.map((sample, index) => {
+      const panel = makePanel(sample, index);
       panel.maximum = maximum;
       render(panel);
       return panel;
     });
     status.textContent = "初期状態";
-    controls();
-  }
-  selectors.forEach((selector, index) => {
-    for (const [algorithm, name] of algorithmNames) {
-      const option = element("option", "", name);
-      option.value = algorithm;
-      selector.append(option);
+  } catch (error) {
+    if (session === active) {
+      session.abort();
+      errorStatus(error);
     }
-    selector.value = index === 0 ? "merge" : "hybrid";
-    selector.addEventListener("change", selectPair);
-    selector.disabled = false;
-  });
-  selectPair();
-} catch (error) {
-  status.dataset.error = "";
-  status.textContent = `読み込みエラー — ${error.message}`;
+  } finally {
+    if (session === active) {
+      loading = false;
+      controls();
+    }
+  }
 }
+
+selectors.forEach((selector, index) => {
+  for (const [algorithm, name] of algorithmNames) {
+    const option = element("option", "", name);
+    option.value = algorithm;
+    selector.append(option);
+  }
+  selector.value = index === 0 ? "merge" : "hybrid";
+  selector.addEventListener("change", selectPair);
+  selector.disabled = false;
+});
+size.addEventListener("change", selectPair);
+void selectPair();

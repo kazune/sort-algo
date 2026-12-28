@@ -1,4 +1,4 @@
-function requireValid(condition, message) {
+export function requireValid(condition, message) {
   if (!condition) throw new Error(message);
 }
 
@@ -14,17 +14,18 @@ function parse(text) {
   });
 }
 
-function count(value) {
+export function count(value) {
   return Number.isSafeInteger(value) && value >= 0;
 }
 
-function inside(index, lo, hi) {
+export function inside(index, lo, hi) {
   return count(index) && lo <= index && index < hi;
 }
 
 export function initialState(sample) {
   return {
-    array: sample.initial.concat(Array(sample.slots - sample.header.n).fill(null)),
+    array: sample.indices ? sample.initial.slice() :
+      sample.initial.concat(Array(sample.slots - sample.header.n).fill(null)),
     position: 0,
     comparisons: 0,
     swaps: 0,
@@ -48,6 +49,27 @@ export function advance(sample, state) {
   return event;
 }
 
+export function summarizeBenchmark(measured, header, expectedKeys, repeat) {
+  requireValid(measured.length === 36, "計測結果は18組のヘッダーと結果が必要です。");
+  const times = [];
+  for (let i = 0; i < measured.length; i += 2) {
+    requireValid(expectedKeys.every(key => Object.is(measured[i][key], header[key])),
+    "計測とトレースのヘッダーが一致しません。");
+    const result = measured[i + 1];
+    requireValid(result.type === "result" && result.sorted === true &&
+      count(result.elapsed_ns) && result.repeat === repeat, "計測結果が不正です。");
+    times.push(result.elapsed_ns);
+  }
+  times.sort((a, b) => a - b);
+  const middle = times.length / 2;
+  const elapsed = times[middle - 1] + (times[middle] - times[middle - 1]) / 2;
+  return { elapsed, batches: times.length };
+}
+
+export function parseBenchmark(text) {
+  return parse(text);
+}
+
 export function loadSample(algorithm, benchmark, trace) {
   const measured = parse(benchmark);
   const records = parse(trace);
@@ -61,26 +83,14 @@ export function loadSample(algorithm, benchmark, trace) {
     header.algorithm === algorithm && count(header.n) &&
     (legacy ? header.slots === undefined : header.slots === slots),
   "トレースのヘッダーが不正です。");
-  requireValid(measured.length === 36, "計測結果は18組のヘッダーと結果が必要です。");
-  const times = [];
-  for (let i = 0; i < measured.length; i += 2) {
-    requireValid(expectedKeys.every(key => Object.is(measured[i][key], header[key])),
-    "計測とトレースのヘッダーが一致しません。");
-    const result = measured[i + 1];
-    requireValid(result.type === "result" && result.sorted === true &&
-      count(result.elapsed_ns) && result.repeat === 101, "計測結果が不正です。");
-    times.push(result.elapsed_ns);
-  }
-  times.sort((a, b) => a - b);
-  const middle = times.length / 2;
-  const elapsed = times[middle - 1] + (times[middle] - times[middle - 1]) / 2;
+  const timing = summarizeBenchmark(measured, header, expectedKeys, 101);
   requireValid(records.length >= 3 && initial?.type === "initial" &&
     Array.isArray(initial.array) && initial.array.length === header.n &&
     initial.array.every(count), "初期配列が不正です。");
 
   const result = records.at(-1);
   const sample = { header, initial: initial.array, events: records.slice(2, -1),
-    slots, elapsed, batches: times.length };
+    slots, ...timing };
   const state = initialState(sample);
   let phase;
   let pivot;
