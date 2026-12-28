@@ -398,11 +398,90 @@ class SortTest(unittest.TestCase):
         self.assert_rejected("benchmark", *valid, "--repeat", "0")
         self.assert_rejected("benchmark", *valid, "--repeat", "1", "--repeat", "2")
 
-    def test_trace_limit(self):
-        error = self.assert_rejected(
-            "trace", "bubble", "--size", "2000", "--seed", "42"
+    def filter_trace(self, trace, *args):
+        return subprocess.run(
+            ["./trace-filter", *args], input=trace, capture_output=True, text=True
         )
-        self.assertIn("trace event limit exceeded", error)
+
+    def test_filtered_trace(self):
+        algorithms = ("bubble", "insertion", "heap", "quick", "merge", "merge-bottom-up",
+                      "hybrid", "hybrid-bottom-up", "intro")
+        for algorithm in algorithms:
+            with self.subTest(algorithm=algorithm):
+                trace = invoke("trace", algorithm, "--size", "65", "--seed", "42",
+                               "--set", "rand")
+                self.assertEqual(trace.returncode, 0, trace.stderr)
+                records = [json.loads(line) for line in trace.stdout.splitlines()]
+                process = self.filter_trace(trace.stdout, "--cells", "7")
+                self.assertEqual(process.returncode, 0, process.stderr)
+                header, *events, result = map(json.loads, process.stdout.splitlines())
+                self.assertEqual(header["type"], "filtered-header")
+                indices = [i * 64 // 6 for i in range(7)]
+                initial = records[1]["array"]
+                self.assertEqual(header["cells"], [[i, initial[i]] for i in indices])
+                self.assertEqual(header["slots"], records[0].get("slots", 65))
+                cells = dict(header["cells"])
+                for event in events:
+                    kind = event["type"]
+                    if kind == "compare":
+                        self.assertTrue(event["i"] in cells or event["j"] in cells)
+                    elif kind == "swap":
+                        self.assertEqual({i for i, _ in event["updates"]},
+                                         {event["i"], event["j"]} & cells.keys())
+                        cells.update(event["updates"])
+                    elif kind == "write":
+                        self.assertIn(event["i"], cells)
+                        cells[event["i"]] = event["value"]
+                self.assertEqual(list(cells.values()), [sorted(initial)[i] for i in indices])
+                self.assertEqual(result, {**records[-1], "visible_events": len(events)})
+                self.assertEqual(
+                    [event for event in events if event["type"] in ("range", "pivot")],
+                    [event for event in records if event["type"] in ("range", "pivot")],
+                )
+
+    def test_filter_edge_cases_and_invalid_input(self):
+        for size, requested, expected in ((0, 64, []), (1, 64, [0]), (5, 1, [0]),
+                                           (5, 64, list(range(5)))):
+            trace = self.records("trace", "heap", "--size", str(size), "--seed", "desc")
+            content = "".join(json.dumps(row, separators=(",", ":")) + "\n" for row in trace)
+            process = self.filter_trace(content, "--cells", str(requested))
+            self.assertEqual(process.returncode, 0, process.stderr)
+            header = json.loads(process.stdout.splitlines()[0])
+            self.assertEqual(header["seed"], "desc")
+            self.assertEqual(header["order"], "desc")
+            self.assertEqual([i for i, _ in header["cells"]], expected)
+
+        trace = invoke("trace", "bubble", "--size", "2", "--seed", "42").stdout
+        lines = trace.splitlines(keepends=True)
+        for malformed in (
+            "", "".join(lines[:-1]), trace[:-1], trace + lines[-1],
+            "".join(lines[:2] + ['{"type":"swap","i":2,"j":0}\n'] + lines[2:]),
+            "".join(lines[:2] + ['{"type":"swap","i":18446744073709551616,"j":0}\n']
+                    + lines[2:]),
+        ):
+            process = self.filter_trace(malformed, "--cells", "1")
+            self.assertNotEqual(process.returncode, 0)
+            self.assertTrue(process.stderr)
+            self.assertNotIn('"type":"result"', process.stdout)
+        for args in ((), ("--cells", "0"), ("--cells", "-1"), ("--cells", "2x")):
+            self.assertNotEqual(self.filter_trace(trace, *args).returncode, 0)
+
+    def test_trace_exceeds_previous_event_limit(self):
+        with subprocess.Popen(
+            ["./trace", "bubble", "--size", "2000", "--seed", "42"],
+            stdout=subprocess.PIPE,
+        ) as trace:
+            filtered = subprocess.Popen(["./trace-filter", "--cells", "1"],
+                                        stdin=trace.stdout, stdout=subprocess.PIPE,
+                                        stderr=subprocess.PIPE, text=True)
+            trace.stdout.close()
+            with filtered:
+                output, stderr = filtered.communicate()
+                self.assertEqual(filtered.returncode, 0, stderr)
+            self.assertEqual(trace.wait(), 0)
+        result = json.loads(output.splitlines()[-1])
+        self.assertGreater(result["comparisons"] + result["swaps"], 1_000_000)
+        self.assertTrue(result["sorted"])
 
 
 if __name__ == "__main__":

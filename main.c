@@ -271,62 +271,71 @@ header(Options options)
 }
 
 #ifdef TRACE_ENABLED
-enum { EVENT_LIMIT = 1000000 };
-
 static const char *const phase_names[] = {
     [PHASE_PARTITION] = "partition",
     [PHASE_INSERTION] = "insertion",
     [PHASE_HEAP] = "heap",
 };
 
-typedef struct {
-    EventType type;
-    size_t i, j;
-    int left, right;
-} Event;
-
-static Event *events;
-static size_t count;
-static size_t capacity;
+static bool trace_copy_source;
+static bool trace_phase;
+static uintmax_t comparisons;
+static uintmax_t swaps;
+static uintmax_t writes;
 
 void
 record(EventType type, size_t i, size_t j, int left, int right)
 {
-    size_t next;
-    Event *grown;
-
-    if (count == EVENT_LIMIT) {
-        fail("trace event limit exceeded");
-    }
-    if (count == capacity) {
-        next = capacity ? capacity * 2 : 256;
-        if (next > EVENT_LIMIT) {
-            next = EVENT_LIMIT;
+    switch (type) {
+    case COMPARE:
+        ++comparisons;
+        printf("{\"type\":\"compare\",\"i\":%zu,\"j\":", i);
+        if (j == DETACHED) {
+            printf("null");
+        } else {
+            printf("%zu", j);
         }
-        grown = realloc(events, next * sizeof(*events));
-        if (!grown) {
-            fail("trace allocation failed");
+        printf(",\"left\":%d,\"right\":%d}\n", left, right);
+        break;
+    case SWAP:
+        ++swaps;
+        printf("{\"type\":\"swap\",\"i\":%zu,\"j\":%zu}\n", i, j);
+        break;
+    case WRITE:
+        ++writes;
+        printf("{\"type\":\"write\",\"i\":%zu,\"value\":%d", i, left);
+        if (trace_copy_source) {
+            if (j == DETACHED) {
+                printf(",\"from\":null");
+            } else {
+                printf(",\"from\":%zu", j);
+            }
         }
-        events = grown;
-        capacity = next;
+        puts("}");
+        break;
+    case RANGE:
+        printf("{\"type\":\"range\",\"lo\":%zu,\"hi\":%zu", i, j);
+        if (trace_phase) {
+            printf(",\"phase\":\"%s\"", phase_names[left]);
+        }
+        puts("}");
+        break;
+    case PIVOT:
+        printf("{\"type\":\"pivot\",\"i\":%zu,\"value\":%d}\n", i, left);
+        break;
     }
-    events[count++] = (Event){ type, i, j, left, right };
+    if (ferror(stdout)) {
+        fail("trace output failed");
+    }
 }
 
 static void
 run(Options options, const int *initial, int *array, const int *expected)
 {
     size_t i;
-    size_t k;
-    size_t comparisons;
-    size_t swaps;
-    size_t writes;
-    Event e;
 
-    memcpy(array, initial, options.size * sizeof(*array));
-    sort(options.algorithm, array, options.size);
-    verify(array, expected, options.size);
-
+    trace_copy_source = slot_multiplier(options.algorithm) == 2;
+    trace_phase = options.algorithm == INTRO;
     header(options);
     printf("{\"type\":\"initial\",\"array\":[");
     for (i = 0; i < options.size; ++i) {
@@ -334,53 +343,12 @@ run(Options options, const int *initial, int *array, const int *expected)
     }
     puts("]}");
 
-    comparisons = 0;
-    swaps = 0;
-    writes = 0;
-    for (k = 0; k < count; ++k) {
-        e = events[k];
-        switch (e.type) {
-        case COMPARE:
-            ++comparisons;
-            printf("{\"type\":\"compare\",\"i\":%zu,\"j\":", e.i);
-            if (e.j == DETACHED) {
-                printf("null");
-            } else {
-                printf("%zu", e.j);
-            }
-            printf(",\"left\":%d,\"right\":%d}\n", e.left, e.right);
-            break;
-        case SWAP:
-            ++swaps;
-            printf("{\"type\":\"swap\",\"i\":%zu,\"j\":%zu}\n", e.i, e.j);
-            break;
-        case WRITE:
-            ++writes;
-            printf("{\"type\":\"write\",\"i\":%zu,\"value\":%d", e.i, e.left);
-            if (slot_multiplier(options.algorithm) == 2) {
-                if (e.j == DETACHED) {
-                    printf(",\"from\":null");
-                } else {
-                    printf(",\"from\":%zu", e.j);
-                }
-            }
-            puts("}");
-            break;
-        case RANGE:
-            printf("{\"type\":\"range\",\"lo\":%zu,\"hi\":%zu", e.i, e.j);
-            if (options.algorithm == INTRO) {
-                printf(",\"phase\":\"%s\"", phase_names[e.left]);
-            }
-            puts("}");
-            break;
-        case PIVOT:
-            printf("{\"type\":\"pivot\",\"i\":%zu,\"value\":%d}\n", e.i, e.left);
-            break;
-        }
-    }
-    printf("{\"type\":\"result\",\"comparisons\":%zu,\"swaps\":%zu,"
-           "\"writes\":%zu,\"sorted\":true}\n", comparisons, swaps, writes);
-    free(events);
+    memcpy(array, initial, options.size * sizeof(*array));
+    sort(options.algorithm, array, options.size);
+    verify(array, expected, options.size);
+
+    printf("{\"type\":\"result\",\"comparisons\":%" PRIuMAX ",\"swaps\":%" PRIuMAX
+           ",\"writes\":%" PRIuMAX ",\"sorted\":true}\n", comparisons, swaps, writes);
 }
 #else /* #ifdef TRACE_ENABLED */
 static uint64_t

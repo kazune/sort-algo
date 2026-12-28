@@ -89,8 +89,36 @@ make test
 
 正常終了時の `result` には `sorted: true` が入ります。
 `benchmark` は `elapsed_ns` と `repeat` を、`trace` は `comparisons`、`swaps`、`writes` を出力します。
-`trace` は整列結果を検証してから出力を開始し、操作イベントが100万件を超えた場合は標準出力に何も書かずに失敗します。
+`trace` は操作イベントをソート中に逐次出力し、整列結果の検証に成功したら末尾に `result` を出力します。
+途中で失敗すると標準出力に未完了のトレースが残る場合があります。
 読み手は末尾の `result` を確認し、コマンドを直接実行した場合は終了ステータスも確認してください。
+
+## トレースの絞り込みと保存
+
+`trace-filter --cells N` は、`trace` が出力するバージョン1・2の JSONL を標準入力で受け付け、指定した個数まで主配列のセルを等間隔に追跡します。
+2セル以上を追跡する場合は主配列の両端を含め、1セルの場合は添字0を選びます。
+出力の `filtered-header.cells` には、追跡するセルの通し添字と初期値が入ります。
+比較・交換・書き込みは追跡セルに関わるものを残し、処理範囲とピボットはすべて残します。
+`swap.updates` には、交換後の追跡セルの添字と値が入ります。
+末尾の `result` には全体の比較・交換・書き込み回数と、出力したイベントの件数 `visible_events` が入ります。
+不正なレコードや途中で切れたトレースを読み込むと、標準エラーに理由を出して非ゼロで終了します。
+
+圧縮保存する例には Bash と `zstd` が必要です。
+全段が成功した場合に、一時ファイルを出力先へ移します。
+
+```bash
+set -o pipefail
+output=./bubble.trace.filtered.jsonl.zst
+temporary=$(mktemp "${output}.XXXXXX") || exit 1
+trap 'rm -f -- "$temporary"' EXIT
+if ./trace bubble --size 10000 --seed 42 --set rand |
+   ./trace-filter --cells 64 |
+   zstd -9 -c > "$temporary"; then
+    mv -- "$temporary" "$output"
+else
+    exit 1
+fi
+```
 
 ## 比較ビューアー
 
