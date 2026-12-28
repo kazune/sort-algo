@@ -24,7 +24,7 @@ function inside(index, lo, hi) {
 
 export function initialState(sample) {
   return {
-    array: sample.initial.concat(Array(sample.header.n).fill(null)),
+    array: sample.initial.concat(Array(sample.slots - sample.header.n).fill(null)),
     position: 0,
     comparisons: 0,
     swaps: 0,
@@ -54,41 +54,64 @@ export function loadSample(algorithm, benchmark, trace) {
   const [header, initial] = records;
   const expectedKeys = ["type", "version", "algorithm", "n", "seed",
     "generator", "set", "order", "slots"];
-  requireValid(header?.type === "header" && header.version === 2 &&
-    header.algorithm === algorithm && count(header.n) && header.slots === 2 * header.n,
+  const legacy = algorithm === "bubble" || algorithm === "insertion";
+  const auxiliary = ["merge", "merge-bottom-up", "hybrid", "hybrid-bottom-up"].includes(algorithm);
+  const slots = header?.n * (auxiliary ? 2 : 1);
+  requireValid(header?.type === "header" && header.version === (legacy ? 1 : 2) &&
+    header.algorithm === algorithm && count(header.n) &&
+    (legacy ? header.slots === undefined : header.slots === slots),
   "トレースのヘッダーが不正です。");
-  requireValid(measured.length === 2 &&
-    expectedKeys.every(key => Object.is(measured[0][key], header[key])),
-  "計測とトレースのヘッダーが一致しません。");
-  requireValid(measured[1].type === "result" && measured[1].sorted === true &&
-    count(measured[1].elapsed_ns) && count(measured[1].repeat) && measured[1].repeat > 0,
-  "計測結果が不正です。");
+  requireValid(measured.length === 36, "計測結果は18組のヘッダーと結果が必要です。");
+  const times = [];
+  for (let i = 0; i < measured.length; i += 2) {
+    requireValid(expectedKeys.every(key => Object.is(measured[i][key], header[key])),
+    "計測とトレースのヘッダーが一致しません。");
+    const result = measured[i + 1];
+    requireValid(result.type === "result" && result.sorted === true &&
+      count(result.elapsed_ns) && result.repeat === 101, "計測結果が不正です。");
+    times.push(result.elapsed_ns);
+  }
+  times.sort((a, b) => a - b);
+  const middle = times.length / 2;
+  const elapsed = times[middle - 1] + (times[middle] - times[middle - 1]) / 2;
   requireValid(records.length >= 3 && initial?.type === "initial" &&
     Array.isArray(initial.array) && initial.array.length === header.n &&
     initial.array.every(count), "初期配列が不正です。");
 
   const result = records.at(-1);
   const sample = { header, initial: initial.array, events: records.slice(2, -1),
-    elapsed: measured[1].elapsed_ns, repeat: measured[1].repeat };
+    slots, elapsed, batches: times.length };
   const state = initialState(sample);
+  let phase;
+  let pivot;
   for (const event of sample.events) {
     const { type, i, j, lo, hi, from, value, left, right } = event;
-    const cell = index => inside(index, 0, header.slots);
+    const cell = index => inside(index, 0, slots);
     let valid;
     switch (type) {
       case "range":
-        valid = inside(lo, 0, hi) && count(hi) && hi <= header.n;
+        phase = event.phase;
+        pivot = undefined;
+        valid = count(lo) && count(hi) && lo <= hi && hi <= header.n &&
+          (algorithm !== "intro" || ["partition", "insertion", "heap"].includes(phase));
+        break;
+      case "pivot":
+        valid = (algorithm === "quick" || phase === "partition") &&
+          inside(i, 0, header.n) && count(value) && state.array[i] === value;
+        pivot = value;
         break;
       case "compare":
         valid = cell(i) && count(left) && state.array[i] === left && count(right) &&
-          (j === null || (cell(j) && state.array[j] === right));
+          (j === null ? (pivot === undefined || pivot === right) :
+            (cell(j) && state.array[j] === right));
         break;
       case "swap":
         valid = cell(i) && cell(j) && state.array[i] !== null && state.array[j] !== null;
         break;
       case "write":
         valid = cell(i) && count(value) &&
-          (from === null || (cell(from) && state.array[from] === value));
+          (auxiliary ? (from === null || (cell(from) && state.array[from] === value)) :
+            from === undefined);
         break;
       default:
         valid = false;

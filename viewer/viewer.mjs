@@ -1,13 +1,20 @@
 import { advance, checkPair, initialState, loadSample } from "./replay.mjs";
 
+const selectors = [document.querySelector("#left"), document.querySelector("#right")];
+const algorithmNames = new Map([
+  ["bubble", "Bubble"], ["insertion", "Insertion"], ["heap", "Heap"],
+  ["quick", "Quick"], ["merge", "Merge"], ["merge-bottom-up", "Merge Bottom-up"],
+  ["hybrid", "Hybrid"], ["hybrid-bottom-up", "Hybrid Bottom-up"], ["intro", "Intro"],
+]);
+const phaseNames = { partition: "分割", insertion: "挿入ソート", heap: "ヒープソート" };
 const play = document.querySelector("#play");
 const step = document.querySelector("#step");
 const reset = document.querySelector("#reset");
 const status = document.querySelector("#status");
 const container = document.querySelector("#panels");
-const sampleRoot = new URL("../samples/merge-vs-hybrid/", import.meta.url);
+const sampleRoot = new URL("../samples/rand-64-seed-42/", import.meta.url);
 const format = new Intl.NumberFormat("ja-JP");
-const panels = [];
+let panels = [];
 let timer = null;
 
 function element(tag, className, text) {
@@ -17,20 +24,25 @@ function element(tag, className, text) {
   return node;
 }
 
-function makePanel(sample) {
+function makePanel(sample, position) {
   const section = element("section", "panel");
   const chart = element("div", "chart");
   const metrics = element("p", "metrics");
   const operation = element("p", "operation");
   const bars = [];
-  const { algorithm, n, slots } = sample.header;
-  const title = element("h2", "", algorithm === "merge" ? "Merge" : "Hybrid");
-  title.id = algorithm;
+  const { algorithm, n } = sample.header;
+  const { slots } = sample;
+  const title = element("h2", "", algorithmNames.get(algorithm));
+  title.id = `panel-${position}`;
   section.setAttribute("aria-labelledby", title.id);
 
-  for (const [start, end, label, className] of [
-    [0, n, "主配列", "main-array"], [n, slots, "補助領域", "aux"],
-  ]) {
+  const regions = [[0, n, "主配列", "main-array"]];
+  if (slots > n) {
+    regions.push([n, slots, "補助領域", "aux"]);
+  } else {
+    chart.classList.add("single-region");
+  }
+  for (const [start, end, label, className] of regions) {
     const region = element("div", className);
     const grid = element("div", "bars");
     grid.setAttribute("aria-hidden", "true");
@@ -46,7 +58,7 @@ function makePanel(sample) {
 
   section.append(title, metrics, chart, operation);
   container.append(section);
-  return { sample, state: initialState(sample), bars, metrics, operation, event: null };
+  return { sample, state: initialState(sample), bars, metrics, operation, event: null, phase: null, pivot: null };
 }
 
 function highlight(event, marks) {
@@ -55,6 +67,9 @@ function highlight(event, marks) {
   switch (type) {
     case "range":
       return `処理範囲 [${lo}, ${hi})`;
+    case "pivot":
+      marks.set(i, "source");
+      return `ピボット選択 [${i}]（${value}）`;
     case "compare":
       marks.set(i, "compare");
       if (j !== null) marks.set(j, "compare");
@@ -64,9 +79,9 @@ function highlight(event, marks) {
       marks.set(j, "write");
       return `交換 [${i}] ↔ [${j}]`;
     case "write":
-      if (from !== null) marks.set(from, "source");
+      if (Number.isInteger(from)) marks.set(from, "source");
       marks.set(i, "write");
-      return `書き込み ${from === null ? "退避値" : `[${from}]`} → [${i}]（${value}）`;
+      return `書き込み ${from === undefined ? "" : from === null ? "退避値 → " : `[${from}] → `}[${i}]（${value}）`;
   }
 }
 
@@ -80,10 +95,12 @@ function render(panel) {
     bar.dataset.highlight = marks.get(index) ?? "";
     bar.title = `[${index}] ${value ?? "未設定"}`;
   });
-  metrics.textContent = `${format.format(sample.elapsed)} ns（${sample.repeat}回の中央値） · ` +
+  metrics.textContent = `${format.format(sample.elapsed)} ns（${sample.batches}組の中央値） · ` +
     `操作 ${format.format(state.position)} / ${format.format(sample.events.length)} · ` +
     `比較 ${format.format(state.comparisons)} · 交換 ${format.format(state.swaps)} · 書込 ${format.format(state.writes)}`;
-  operation.textContent = label;
+  const phase = panel.phase ? `${phaseNames[panel.phase]} · ` : "";
+  const pivot = panel.pivot === null ? "" : ` · ピボット値 ${panel.pivot}`;
+  operation.textContent = phase + label + pivot;
 }
 
 function done() {
@@ -108,6 +125,12 @@ function tick(batch) {
       const event = advance(panel.sample, panel.state);
       if (!event) break;
       panel.event = event;
+      if (event.type === "range") {
+        panel.phase = event.phase ?? null;
+        panel.pivot = null;
+      } else if (event.type === "pivot") {
+        panel.pivot = event.value;
+      }
     }
     render(panel);
   }
@@ -137,6 +160,8 @@ reset.addEventListener("click", () => {
   for (const panel of panels) {
     panel.state = initialState(panel.sample);
     panel.event = null;
+    panel.phase = null;
+    panel.pivot = null;
     render(panel);
   }
   status.textContent = "初期状態";
@@ -150,7 +175,7 @@ async function read(name) {
 }
 
 try {
-  const samples = await Promise.all(["merge", "hybrid"].map(async algorithm => {
+  const samples = await Promise.all([...algorithmNames.keys()].map(async algorithm => {
     const [benchmark, trace] = await Promise.all([
       read(`${algorithm}.benchmark.jsonl`), read(`${algorithm}.trace.jsonl`),
     ]);
@@ -160,19 +185,35 @@ try {
       throw new Error(`${algorithm}: ${error.message}`);
     }
   }));
-  checkPair(samples);
+  for (const sample of samples) checkPair([samples[0], sample]);
   const { n, seed, set, order } = samples[0].header;
   document.querySelector("#input").textContent =
     `${format.format(n)} 要素 · seed ${seed} · ${set} · ${order}`;
   const maximum = samples[0].initial.reduce((max, value) => Math.max(max, value), 1);
-  for (const sample of samples) {
-    const panel = makePanel(sample);
-    panel.maximum = maximum;
-    panels.push(panel);
-    render(panel);
+  const byAlgorithm = new Map(samples.map(sample => [sample.header.algorithm, sample]));
+  function selectPair() {
+    stop();
+    container.replaceChildren();
+    panels = selectors.map((selector, index) => {
+      const panel = makePanel(byAlgorithm.get(selector.value), index);
+      panel.maximum = maximum;
+      render(panel);
+      return panel;
+    });
+    status.textContent = "初期状態";
+    controls();
   }
-  status.textContent = "初期状態";
-  controls();
+  selectors.forEach((selector, index) => {
+    for (const [algorithm, name] of algorithmNames) {
+      const option = element("option", "", name);
+      option.value = algorithm;
+      selector.append(option);
+    }
+    selector.value = index === 0 ? "merge" : "hybrid";
+    selector.addEventListener("change", selectPair);
+    selector.disabled = false;
+  });
+  selectPair();
 } catch (error) {
   status.dataset.error = "";
   status.textContent = `読み込みエラー — ${error.message}`;

@@ -20,8 +20,10 @@ h1 { margin: 0; font-size: clamp(1.5rem, 3vw, 2.5rem); }
 h2 { margin: 0; font-size: 1.25rem; }
 #input, #status, .metrics, .operation { color: var(--muted); }
 #status[data-error] { color: light-dark(#a32434, #ff9aab); }
+.choices { display: flex; flex-wrap: wrap; gap: .5rem 1rem; margin-bottom: .75rem; }
+.choices label { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
 .controls { display: flex; flex-wrap: wrap; gap: .5rem; }
-button {
+button, select {
   border: 1px solid var(--line);
   border-radius: .5rem;
   background: var(--surface);
@@ -29,12 +31,13 @@ button {
   font: inherit;
   padding: .5rem .85rem;
 }
-button:enabled { cursor: pointer; }
-button:disabled { opacity: .55; }
+button:enabled, select:enabled { cursor: pointer; }
+button:disabled, select:disabled { opacity: .55; }
 #panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
 .panel { border: 1px solid var(--line); border-radius: .8rem; background: var(--surface); padding: 1rem; }
 .metrics, .operation { font-size: .875rem; font-variant-numeric: tabular-nums; }
 .chart { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem; }
+.chart.single-region { grid-template-columns: minmax(0, 1fr); }
 .region-label { display: block; font-size: .8rem; color: var(--muted); margin-bottom: .4rem; }
 .bars {
   display: grid;
