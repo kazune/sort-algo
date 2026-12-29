@@ -4,6 +4,7 @@ import { advanceFullStream, openFullStream } from "./full-stream.mjs";
 import { drawRegion, pointIndex } from "./full-chart.mjs";
 import { eventTarget, playbackDurations } from "./playback.mjs";
 import { countTraceEvents } from "./zstd-stream.mjs";
+import { loadProfile } from "./profile.mjs";
 
 const selectors = [document.querySelector("#left"), document.querySelector("#right")];
 const algorithmNames = new Map([
@@ -136,8 +137,9 @@ function render(panel) {
     drawRegion(plot, state.array, marks, Number(offset.value), Number(zoom.value), panel.maximum);
   }
   const progress = `${format.format(state.position)} / ${format.format(sample.totalEvents)}`;
+  const timing = sample.profile ? " · 区間計測あり" : "";
   const counts = state.result ?? state;
-  metrics.textContent = `${format.format(sample.elapsed)} ns（${sample.batches}組の中央値） · ` +
+  metrics.textContent = `${format.format(sample.elapsed)} ns（${sample.batches}組の中央値）${timing} · ` +
     `${sample.indices ? "表示操作" : "操作"} ${progress} · ` +
     `${sample.indices ? (state.result ? "全体 " : "表示分 ") : ""}` +
     `比較 ${format.format(counts.comparisons)} · 交換 ${format.format(counts.swaps)} · 書込 ${format.format(counts.writes)}`;
@@ -185,7 +187,7 @@ async function tick(session, automatic) {
   try {
     const caughtUp = await Promise.all(panels.map(async panel => {
       const { sample, state } = panel;
-      const target = automatic ? eventTarget(sample.totalEvents, panel.duration, elapsed) :
+      const target = automatic ? eventTarget(sample.totalEvents, panel.duration, elapsed, sample.profile) :
         Math.min(state.position + 1, sample.totalEvents);
       const limit = Math.min(target, state.position + 4096);
       const running = () => session === active && (!automatic || playing);
@@ -244,6 +246,14 @@ async function read(root, name, signal) {
   const response = await fetch(new URL(name, root), { signal });
   if (!response.ok) throw new Error(`${name} を読み込めません（HTTP ${response.status}）。`);
   return response;
+}
+
+async function readProfile(root, algorithm, signal) {
+  const name = `${algorithm}.profile.jsonl`;
+  const response = await fetch(new URL(name, root), { signal });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`${name} を読み込めません（HTTP ${response.status}）。`);
+  return response.text();
 }
 
 async function selectPair() {
@@ -312,13 +322,15 @@ async function selectPair() {
         eventCounts.set(key, count);
         total = count;
       }
-      const [benchmark, trace] = await Promise.all([
+      const [benchmark, trace, profileText] = await Promise.all([
         benchmarkPromise, read(root, name, session.signal),
+        full ? readProfile(root, algorithm, session.signal) : null,
       ]);
       requireValid(trace.body, "圧縮トレースをストリームとして読み込めません。");
       const sample = await (full ? openFullStream(algorithm, benchmark, trace.body, decoder) :
         openFiltered(algorithm, benchmark, trace.body, decoder));
-      return { ...sample, totalEvents: total };
+      const profile = profileText === null ? null : loadProfile(profileText, sample.header, total);
+      return { ...sample, totalEvents: total, profile };
     }));
     if (session !== active) return;
     checkPair(samples);

@@ -398,6 +398,38 @@ class SortTest(unittest.TestCase):
         self.assert_rejected("benchmark", *valid, "--repeat", "0")
         self.assert_rejected("benchmark", *valid, "--repeat", "1", "--repeat", "2")
 
+    def test_profile_checkpoints_match_trace(self):
+        algorithms = ("bubble", "insertion", "heap", "quick", "merge", "merge-bottom-up",
+                      "hybrid", "hybrid-bottom-up", "intro")
+        for algorithm in algorithms:
+            for size in (0, 1, 65):
+                with self.subTest(algorithm=algorithm, size=size):
+                    args = (algorithm, "--size", str(size), "--seed", "42")
+                    trace_header, _, *events, _ = self.records("trace", *args)
+                    header, *points, result = self.records(
+                        "profile", *args, "--every", "10"
+                    )
+                    self.assertEqual(header, trace_header)
+                    self.assertEqual(result["events"], len(events))
+                    self.assertEqual(result["every"], 10)
+                    self.assertTrue(result["sorted"])
+                    self.assertEqual([point["event"] for point in points],
+                                     list(range(10, len(events) + 1, 10)))
+                    self.assertTrue(all(point["type"] == "checkpoint" for point in points))
+                    times = [0, *(point["elapsed_ns"] for point in points), result["elapsed_ns"]]
+                    self.assertEqual(times, sorted(times))
+
+        args = ("bubble", "--size", "2", "--seed", "42")
+        _, point, result = self.records("profile", *args, "--every", "2")
+        self.assertEqual(point["event"], result["events"])
+        self.assertLessEqual(point["elapsed_ns"], result["elapsed_ns"])
+        self.assertEqual(self.records("profile", *args)[-1]["every"], 10000)
+        for extra in (("--every", "0"), ("--every", "-1"), ("--every", "1", "--every", "2"),
+                      ("--repeat", "1")):
+            self.assert_rejected("profile", *args, *extra)
+        for program in ("benchmark", "trace"):
+            self.assert_rejected(program, *args, "--every", "1")
+
     def filter_trace(self, trace, *args):
         return subprocess.run(
             ["./trace-filter", *args], input=trace, capture_output=True, text=True

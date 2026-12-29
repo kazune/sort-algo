@@ -25,6 +25,7 @@ typedef struct {
     InputOrder order;
     bool describe_input;
     size_t repeat;
+    uintmax_t every;
 } Options;
 
 static void
@@ -60,14 +61,16 @@ slot_multiplier(Algorithm algorithm)
 static Options
 parse(int argc, char **argv)
 {
-    Options options = { .repeat = 1 };
+    Options options = { .repeat = 1, .every = 10000 };
     bool have_size;
     bool have_seed;
     bool have_set = false;
     bool have_order = false;
-#ifndef TRACE_ENABLED
-    bool have_repeat;
-#endif /* #ifndef TRACE_ENABLED */
+#ifdef PROFILE_ENABLED
+    bool have_every = false;
+#elif !defined(TRACE_ENABLED) /* #ifdef PROFILE_ENABLED */
+    bool have_repeat = false;
+#endif /* #ifdef PROFILE_ENABLED */
     int i;
     const char *flag;
 
@@ -99,9 +102,6 @@ parse(int argc, char **argv)
 
     have_size = false;
     have_seed = false;
-#ifndef TRACE_ENABLED
-    have_repeat = false;
-#endif /* #ifndef TRACE_ENABLED */
     for (i = 2; i < argc; ++i) {
         flag = argv[i];
         if (++i == argc) {
@@ -141,14 +141,21 @@ parse(int argc, char **argv)
                 fail("--order must be generated, asc, or desc");
             }
             have_order = true;
-#ifndef TRACE_ENABLED
+#ifdef PROFILE_ENABLED
+        } else if (strcmp(flag, "--every") == 0 && !have_every) {
+            options.every = decimal(argv[i], UINTMAX_MAX);
+            if (options.every == 0) {
+                fail("--every must be positive");
+            }
+            have_every = true;
+#elif !defined(TRACE_ENABLED) /* #ifdef PROFILE_ENABLED */
         } else if (strcmp(flag, "--repeat") == 0 && !have_repeat) {
             options.repeat = decimal(argv[i], SIZE_MAX / sizeof(uint64_t));
             if (options.repeat == 0) {
                 fail("--repeat must be positive");
             }
             have_repeat = true;
-#endif /* #ifndef TRACE_ENABLED */
+#endif /* #ifdef PROFILE_ENABLED */
         } else {
             fail("unknown or duplicate option");
         }
@@ -270,7 +277,90 @@ header(Options options)
     puts("}");
 }
 
-#ifdef TRACE_ENABLED
+#if !defined(TRACE_ENABLED) || defined(PROFILE_ENABLED)
+static uint64_t
+timestamp(void)
+{
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
+        fail("monotonic clock failed");
+    }
+    return (uint64_t)now.tv_sec * UINT64_C(1000000000) + (uint64_t)now.tv_nsec;
+}
+
+#endif /* !defined(TRACE_ENABLED) || defined(PROFILE_ENABLED) */
+
+#if defined(PROFILE_ENABLED)
+static uintmax_t event_count;
+static uintmax_t next_checkpoint;
+static uintmax_t checkpoint_interval;
+static size_t checkpoint_count;
+static size_t checkpoint_capacity;
+static uint64_t profile_start;
+static uint64_t *checkpoints;
+
+void
+record(EventType type, size_t i, size_t j, int left, int right)
+{
+    (void)type;
+    (void)i;
+    (void)j;
+    (void)left;
+    (void)right;
+    ++event_count;
+    if (checkpoints && event_count == next_checkpoint) {
+        if (checkpoint_count == checkpoint_capacity) {
+            fail("profile produced more checkpoints than expected");
+        }
+        checkpoints[checkpoint_count++] = timestamp() - profile_start;
+        if (UINTMAX_MAX - next_checkpoint >= checkpoint_interval) {
+            next_checkpoint += checkpoint_interval;
+        }
+    }
+}
+
+static void
+run(Options options, const int *initial, int *array, const int *expected)
+{
+    size_t bytes = options.size * sizeof(*array);
+    uintmax_t expected_events;
+    uintmax_t capacity;
+    uint64_t elapsed;
+    size_t i;
+
+    /* Count events first so no checkpoint allocation is needed during timing. */
+    memcpy(array, initial, bytes);
+    sort(options.algorithm, array, options.size);
+    expected_events = event_count;
+    capacity = expected_events / options.every;
+    if (capacity > SIZE_MAX / sizeof(*checkpoints)) {
+        fail("too many profile checkpoints");
+    }
+    checkpoint_capacity = (size_t)capacity;
+    checkpoints = allocate(checkpoint_capacity * sizeof(*checkpoints));
+
+    memcpy(array, initial, bytes);
+    event_count = 0;
+    next_checkpoint = options.every;
+    checkpoint_interval = options.every;
+    profile_start = timestamp();
+    sort(options.algorithm, array, options.size);
+    elapsed = timestamp() - profile_start;
+
+    verify(array, expected, options.size);
+    if (event_count != expected_events || checkpoint_count != checkpoint_capacity) {
+        fail("profile event count changed between runs");
+    }
+    header(options);
+    for (i = 0; i < checkpoint_count; ++i) {
+        printf("{\"type\":\"checkpoint\",\"event\":%" PRIuMAX ",\"elapsed_ns\":%" PRIu64 "}\n",
+               ((uintmax_t)i + 1) * options.every, checkpoints[i]);
+    }
+    printf("{\"type\":\"result\",\"events\":%" PRIuMAX ",\"elapsed_ns\":%" PRIu64
+           ",\"every\":%" PRIuMAX ",\"sorted\":true}\n", event_count, elapsed, options.every);
+    free(checkpoints);
+}
+#elif defined(TRACE_ENABLED) /* #if defined(PROFILE_ENABLED) */
 static const char *const phase_names[] = {
     [PHASE_PARTITION] = "partition",
     [PHASE_INSERTION] = "insertion",
@@ -350,17 +440,7 @@ run(Options options, const int *initial, int *array, const int *expected)
     printf("{\"type\":\"result\",\"comparisons\":%" PRIuMAX ",\"swaps\":%" PRIuMAX
            ",\"writes\":%" PRIuMAX ",\"sorted\":true}\n", comparisons, swaps, writes);
 }
-#else /* #ifdef TRACE_ENABLED */
-static uint64_t
-timestamp(void)
-{
-    struct timespec now;
-    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
-        fail("monotonic clock failed");
-    }
-    return (uint64_t)now.tv_sec * UINT64_C(1000000000) + (uint64_t)now.tv_nsec;
-}
-
+#else /* #if defined(PROFILE_ENABLED) */
 static int
 compare_times(const void *a, const void *b)
 {
@@ -397,7 +477,7 @@ run(Options options, const int *initial, int *array, const int *expected)
            "\"sorted\":true}\n", median, options.repeat);
     free(times);
 }
-#endif /* #ifdef TRACE_ENABLED */
+#endif /* #if defined(PROFILE_ENABLED) */
 
 int
 main(int argc, char **argv)
