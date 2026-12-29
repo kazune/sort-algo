@@ -1,1 +1,2 @@
 /samples/rand-10000-seed-42/*.trace.filtered.jsonl.zst
+/samples/rand-10000-seed-42/*.trace.full.jsonl.zst

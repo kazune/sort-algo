@@ -1,5 +1,7 @@
 import { advance, checkPair, initialState, loadSample, requireValid } from "./replay.mjs";
 import { advanceFiltered, openFiltered } from "./filtered.mjs";
+import { advanceFullStream, openFullStream } from "./full-stream.mjs";
+import { drawRegion, pointIndex } from "./full-chart.mjs";
 
 const selectors = [document.querySelector("#left"), document.querySelector("#right")];
 const algorithmNames = new Map([
@@ -9,6 +11,9 @@ const algorithmNames = new Map([
 ]);
 const phaseNames = { partition: "分割", insertion: "挿入ソート", heap: "ヒープソート" };
 const size = document.querySelector("#size");
+const zoom = document.querySelector("#zoom");
+const offset = document.querySelector("#offset");
+const zoomControls = document.querySelector("#zoom-controls");
 const play = document.querySelector("#play");
 const step = document.querySelector("#step");
 const reset = document.querySelector("#reset");
@@ -36,6 +41,9 @@ function makePanel(sample, position) {
   const metrics = element("p", "metrics");
   const operation = element("p", "operation");
   const bars = [];
+  const plots = [];
+  const state = initialState(sample);
+  const useCanvas = Boolean(sample.source && !sample.indices);
   const { algorithm, n } = sample.header;
   const { slots } = sample;
   const title = element("h2", "", algorithmNames.get(algorithm));
@@ -49,23 +57,38 @@ function makePanel(sample, position) {
   } else {
     chart.classList.add("single-region");
   }
-  for (const [start, end, label, className] of regions) {
+  if (useCanvas) chart.classList.add("full-chart");
+  for (const [start, end, title, className] of regions) {
     const region = element("div", className);
-    const grid = element("div", "bars");
-    grid.setAttribute("aria-hidden", "true");
-    for (let index = start; index < end; index++) {
-      const bar = element("div", "bar");
-      grid.append(bar);
-      bars.push(bar);
+    const label = element("span", "region-label");
+    if (useCanvas) {
+      const canvas = element("canvas");
+      const plot = { canvas, label, title, base: start, color: start === 0 ? "main" : "aux" };
+      canvas.setAttribute("aria-label", title);
+      canvas.addEventListener("pointermove", event => {
+        const index = pointIndex(plot, event.clientX);
+        if (index !== null) canvas.title = `[${index}] ${state.array[index] ?? "未設定"}`;
+      });
+      region.append(label, canvas);
+      plots.push(plot);
+    } else {
+      const grid = element("div", "bars");
+      grid.setAttribute("aria-hidden", "true");
+      for (let index = start; index < end; index++) {
+        const bar = element("div", "bar");
+        grid.append(bar);
+        bars.push(bar);
+      }
+      const range = sample.indices ? "（元の添字）" : `${start}–${end - 1}`;
+      label.textContent = `${title} ${range}`;
+      region.append(label, grid);
     }
-    const range = sample.indices ? "（元の添字）" : `${start}–${end - 1}`;
-    region.append(element("span", "region-label", `${label} ${range}`), grid);
     chart.append(region);
   }
 
   section.append(title, metrics, chart, operation);
   container.append(section);
-  return { sample, state: initialState(sample), bars, metrics, operation, event: null, phase: null, pivot: null };
+  return { sample, state, bars, plots, metrics, operation, event: null, phase: null, pivot: null };
 }
 
 function highlight(event, marks) {
@@ -93,7 +116,7 @@ function highlight(event, marks) {
 }
 
 function render(panel) {
-  const { sample, state, bars, metrics, operation } = panel;
+  const { sample, state, bars, plots, metrics, operation } = panel;
   const marks = new Map();
   const label = highlight(panel.event, marks);
   bars.forEach((bar, position) => {
@@ -103,7 +126,11 @@ function render(panel) {
     bar.dataset.highlight = marks.get(index) ?? "";
     bar.title = `[${index}] ${value ?? "未設定"}`;
   });
-  const total = sample.events?.length ?? state.result?.visible_events;
+  for (const plot of plots) {
+    drawRegion(plot, state.array, marks, Number(offset.value), Number(zoom.value), panel.maximum);
+  }
+  const total = sample.events?.length ?? state.result?.visible_events ??
+    (state.result ? state.position : undefined);
   const progress = total === undefined ? format.format(state.position) :
     `${format.format(state.position)} / ${format.format(total)}`;
   const counts = state.result ?? state;
@@ -117,7 +144,7 @@ function render(panel) {
 }
 
 function done() {
-  return panels.every(({ sample, state }) => sample.indices ?
+  return panels.every(({ sample, state }) => sample.source ?
     Boolean(state.result) : state.position === sample.events.length);
 }
 
@@ -143,9 +170,10 @@ async function tick(session, automatic) {
   try {
     await Promise.all(panels.map(async panel => {
       const { sample, state } = panel;
-      const batch = automatic ? (sample.indices ? 1024 : 8) : 1;
+      const batch = automatic ? (sample.source ? 1024 : 8) : 1;
       for (let i = 0; i < batch && session === active && (!automatic || playing); i++) {
-        const event = sample.indices ? await advanceFiltered(sample, state) : advance(sample, state);
+        const event = sample.indices ? await advanceFiltered(sample, state) :
+          sample.source ? await advanceFullStream(sample, state) : advance(sample, state);
         if (!event || session !== active) break;
         panel.event = event;
         if (event.type === "range") {
@@ -209,8 +237,16 @@ async function selectPair() {
   container.replaceChildren();
   controls();
 
-  const large = size.value === "10000";
-  const root = new URL(`../samples/rand-${size.value}-seed-42/`, import.meta.url);
+  const full = size.value === "10000-full";
+  const large = size.value !== "64";
+  zoomControls.hidden = !full;
+  selectors.forEach((selector, index) => {
+    for (const option of selector.options) {
+      option.disabled = full && (option.value === "bubble" || option.value === "insertion");
+    }
+    if (selector.selectedOptions[0]?.disabled) selector.value = index === 0 ? "merge" : "hybrid";
+  });
+  const root = new URL(`../samples/rand-${large ? 10000 : 64}-seed-42/`, import.meta.url);
   try {
     let decoder;
     if (large) {
@@ -222,15 +258,17 @@ async function selectPair() {
       }
     }
     if (session !== active) return;
+    const traceSuffix = full ? "trace.full.jsonl.zst" : large ? "trace.filtered.jsonl.zst" : "trace.jsonl";
     const samples = await Promise.all(selectors.map(async selector => {
       const algorithm = selector.value;
       const [benchmark, trace] = await Promise.all([
         read(root, `${algorithm}.benchmark.jsonl`, session.signal).then(response => response.text()),
-        read(root, `${algorithm}.${large ? "trace.filtered.jsonl.zst" : "trace.jsonl"}`, session.signal),
+        read(root, `${algorithm}.${traceSuffix}`, session.signal),
       ]);
       if (large) {
         requireValid(trace.body, "圧縮トレースをストリームとして読み込めません。");
-        return openFiltered(algorithm, benchmark, trace.body, decoder);
+        return full ? openFullStream(algorithm, benchmark, trace.body, decoder) :
+          openFiltered(algorithm, benchmark, trace.body, decoder);
       }
       return loadSample(algorithm, benchmark, await trace.text());
     }));
@@ -269,5 +307,19 @@ selectors.forEach((selector, index) => {
   selector.addEventListener("change", selectPair);
   selector.disabled = false;
 });
+function redrawFullCharts() {
+  for (const panel of panels) {
+    if (panel.plots.length) render(panel);
+  }
+}
+
+zoom.addEventListener("change", () => {
+  offset.max = String(10000 - Number(zoom.value));
+  offset.value = String(Math.min(Number(offset.value), Number(offset.max)));
+  offset.disabled = offset.max === "0";
+  redrawFullCharts();
+});
+offset.addEventListener("input", redrawFullCharts);
+window.addEventListener("resize", redrawFullCharts);
 size.addEventListener("change", selectPair);
 void selectPair();

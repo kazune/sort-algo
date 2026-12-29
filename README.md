@@ -144,3 +144,24 @@ python3 -m http.server 8000 --bind 127.0.0.1
 追跡セルの元の添字は棒のツールチップで確認できます。
 再生中の操作回数は表示した分を数え、完了後は `result` から全体の比較・交換・書き込み回数を表示します。
 1万要素の計測は1組につき `--repeat 5` で、ビューアーは18組の中央値を表示します。
+
+「10,000要素（全セル）」では、`heap`・`quick`・`merge`・`merge-bottom-up`・`hybrid`・`hybrid-bottom-up`・`intro` の全イベントを再生できます。
+1ピクセルに複数のセルが収まるときは値の最小から最大までを描き、「表示幅」と「表示位置」で個別のセルを確認できます。
+マージ系では64要素モードと同じ描画枠に、主配列を左、補助領域を右に表示します。
+主配列と補助領域には同じ表示幅と表示位置を適用し、補助領域の添字は主配列に続く通し添字で表示します。
+全セル表示も CDN の `fzstd@0.1.1` を使い、`samples/rand-10000-seed-42/` にあるローカルの `*.trace.full.jsonl.zst` を逐次展開します。
+
+全セル用の7ファイルは、リポジトリのルートで次の Bash スクリプトを実行して生成できます。
+
+```bash
+set -eo pipefail
+make trace
+for algorithm in heap quick merge merge-bottom-up hybrid hybrid-bottom-up intro; do
+    output="samples/rand-10000-seed-42/$algorithm.trace.full.jsonl.zst"
+    temporary=$(mktemp "${output}.XXXXXX")
+    trap 'rm -f -- "$temporary"' EXIT
+    ./trace "$algorithm" --size 10000 --seed 42 --set rand |
+        zstd -9 -c > "$temporary"
+    mv -- "$temporary" "$output"
+done
+```

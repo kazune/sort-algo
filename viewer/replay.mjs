@@ -35,7 +35,13 @@ export function initialState(sample) {
 
 export function advance(sample, state) {
   if (state.position === sample.events.length) return null;
-  const event = sample.events[state.position++];
+  const event = sample.events[state.position];
+  applyEvent(event, state);
+  return event;
+}
+
+function applyEvent(event, state) {
+  state.position++;
   const { i, j, value } = event;
   if (event.type === "compare") {
     state.comparisons++;
@@ -46,7 +52,6 @@ export function advance(sample, state) {
     state.array[i] = value;
     state.writes++;
   }
-  return event;
 }
 
 export function summarizeBenchmark(measured, header, expectedKeys, repeat) {
@@ -70,10 +75,8 @@ export function parseBenchmark(text) {
   return parse(text);
 }
 
-export function loadSample(algorithm, benchmark, trace) {
+export function fullSample(algorithm, benchmark, header, initial, repeat) {
   const measured = parse(benchmark);
-  const records = parse(trace);
-  const [header, initial] = records;
   const expectedKeys = ["type", "version", "algorithm", "n", "seed",
     "generator", "set", "order", "slots"];
   const legacy = algorithm === "bubble" || algorithm === "insertion";
@@ -83,57 +86,69 @@ export function loadSample(algorithm, benchmark, trace) {
     header.algorithm === algorithm && count(header.n) &&
     (legacy ? header.slots === undefined : header.slots === slots),
   "トレースのヘッダーが不正です。");
-  const timing = summarizeBenchmark(measured, header, expectedKeys, 101);
-  requireValid(records.length >= 3 && initial?.type === "initial" &&
+  const timing = summarizeBenchmark(measured, header, expectedKeys, repeat);
+  requireValid(initial?.type === "initial" &&
     Array.isArray(initial.array) && initial.array.length === header.n &&
     initial.array.every(count), "初期配列が不正です。");
 
-  const result = records.at(-1);
-  const sample = { header, initial: initial.array, events: records.slice(2, -1),
-    slots, ...timing };
-  const state = initialState(sample);
-  let phase;
-  let pivot;
-  for (const event of sample.events) {
-    const { type, i, j, lo, hi, from, value, left, right } = event;
-    const cell = index => inside(index, 0, slots);
-    let valid;
-    switch (type) {
-      case "range":
-        phase = event.phase;
-        pivot = undefined;
-        valid = count(lo) && count(hi) && lo <= hi && hi <= header.n &&
-          (algorithm !== "intro" || ["partition", "insertion", "heap"].includes(phase));
-        break;
-      case "pivot":
-        valid = (algorithm === "quick" || phase === "partition") &&
-          inside(i, 0, header.n) && count(value) && state.array[i] === value;
-        pivot = value;
-        break;
-      case "compare":
-        valid = cell(i) && count(left) && state.array[i] === left && count(right) &&
-          (j === null ? (pivot === undefined || pivot === right) :
-            (cell(j) && state.array[j] === right));
-        break;
-      case "swap":
-        valid = cell(i) && cell(j) && state.array[i] !== null && state.array[j] !== null;
-        break;
-      case "write":
-        valid = cell(i) && count(value) &&
-          (auxiliary ? (from === null || (cell(from) && state.array[from] === value)) :
-            from === undefined);
-        break;
-      default:
-        valid = false;
-    }
-    requireValid(valid, `操作 ${state.position + 1} の内容または添字が不正です。`);
-    advance(sample, state);
+  return { header, initial: initial.array, slots, ...timing };
+}
+
+export function applyFullEvent(sample, state, event) {
+  const { header, slots } = sample;
+  const { algorithm } = header;
+  const auxiliary = slots > header.n;
+  const { type, i, j, lo, hi, from, value, left, right } = event;
+  const cell = index => inside(index, 0, slots);
+  let valid;
+  switch (type) {
+    case "range":
+      state.phase = event.phase;
+      state.pivot = undefined;
+      valid = count(lo) && count(hi) && lo <= hi && hi <= header.n &&
+        (algorithm !== "intro" || ["partition", "insertion", "heap"].includes(state.phase));
+      break;
+    case "pivot":
+      valid = (algorithm === "quick" || state.phase === "partition") &&
+        inside(i, 0, header.n) && count(value) && state.array[i] === value;
+      state.pivot = value;
+      break;
+    case "compare":
+      valid = cell(i) && count(left) && state.array[i] === left && count(right) &&
+        (j === null ? (state.pivot === undefined || state.pivot === right) :
+          (cell(j) && state.array[j] === right));
+      break;
+    case "swap":
+      valid = cell(i) && cell(j) && state.array[i] !== null && state.array[j] !== null;
+      break;
+    case "write":
+      valid = cell(i) && count(value) &&
+        (auxiliary ? (from === null || (cell(from) && state.array[from] === value)) :
+          from === undefined);
+      break;
+    default:
+      valid = false;
   }
+  requireValid(valid, `操作 ${state.position + 1} の内容または添字が不正です。`);
+  applyEvent(event, state);
+}
+
+export function validateFullResult(sample, state, result) {
   const sorted = [...sample.initial].sort((a, b) => a - b);
-  requireValid(result.type === "result" && result.sorted === true &&
+  requireValid(result?.type === "result" && result.sorted === true &&
     ["comparisons", "swaps", "writes"].every(key => result[key] === state[key]) &&
     sorted.every((value, index) => state.array[index] === value),
   "トレースの終了結果が再生結果と一致しません。");
+}
+
+export function loadSample(algorithm, benchmark, trace) {
+  const records = parse(trace);
+  const [header, initial] = records;
+  const sample = { ...fullSample(algorithm, benchmark, header, initial, 101),
+    events: records.slice(2, -1) };
+  const state = initialState(sample);
+  for (const event of sample.events) applyFullEvent(sample, state, event);
+  validateFullResult(sample, state, records.at(-1));
   return sample;
 }
 

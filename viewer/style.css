@@ -45,6 +45,8 @@ button:disabled, select:disabled { opacity: .55; }
   grid-auto-flow: column;
   align-items: end;
   gap: 1px;
+}
+.bars, .full-chart canvas {
   height: 11rem;
   border-bottom: 1px solid var(--line);
 }
@@ -56,5 +58,11 @@ button:disabled, select:disabled { opacity: .55; }
 .operation { min-height: 2.8em; }
 @media (max-width: 780px) {
   #panels { grid-template-columns: 1fr; }
-  .bars { height: 8rem; }
+  .bars, .full-chart canvas { height: 8rem; }
+}
+
+.choices[hidden] { display: none; }
+.full-chart canvas {
+  display: block;
+  width: 100%;
 }
