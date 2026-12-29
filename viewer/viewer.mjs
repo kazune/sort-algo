@@ -2,6 +2,8 @@ import { advance, checkPair, initialState, loadSample, requireValid } from "./re
 import { advanceFiltered, openFiltered } from "./filtered.mjs";
 import { advanceFullStream, openFullStream } from "./full-stream.mjs";
 import { drawRegion, pointIndex } from "./full-chart.mjs";
+import { eventTarget, playbackDurations } from "./playback.mjs";
+import { countTraceEvents } from "./zstd-stream.mjs";
 
 const selectors = [document.querySelector("#left"), document.querySelector("#right")];
 const algorithmNames = new Map([
@@ -27,6 +29,10 @@ let loading = true;
 let playing = false;
 let busy = false;
 let scheduled;
+let elapsed = 0;
+let clockStarted = 0;
+let waiting = false;
+const eventCounts = new Map();
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -129,10 +135,7 @@ function render(panel) {
   for (const plot of plots) {
     drawRegion(plot, state.array, marks, Number(offset.value), Number(zoom.value), panel.maximum);
   }
-  const total = sample.events?.length ?? state.result?.visible_events ??
-    (state.result ? state.position : undefined);
-  const progress = total === undefined ? format.format(state.position) :
-    `${format.format(state.position)} / ${format.format(total)}`;
+  const progress = `${format.format(state.position)} / ${format.format(sample.totalEvents)}`;
   const counts = state.result ?? state;
   metrics.textContent = `${format.format(sample.elapsed)} ns（${sample.batches}組の中央値） · ` +
     `${sample.indices ? "表示操作" : "操作"} ${progress} · ` +
@@ -162,19 +165,34 @@ function errorStatus(error) {
   status.textContent = `読み込みエラー — ${error.message}`;
 }
 
+async function nextEvent(panel) {
+  const { sample, state } = panel;
+  return sample.indices ? advanceFiltered(sample, state) :
+    sample.source ? advanceFullStream(sample, state) : advance(sample, state);
+}
+
+function schedule(session) {
+  clockStarted = performance.now();
+  scheduled = setTimeout(() => void tick(session, true), 16);
+}
+
 async function tick(session, automatic) {
   if (session !== active || loading || busy || (automatic && !playing)) return;
   busy = true;
+  if (automatic && !waiting) elapsed += performance.now() - clockStarted;
   controls();
 
   try {
-    await Promise.all(panels.map(async panel => {
+    const caughtUp = await Promise.all(panels.map(async panel => {
       const { sample, state } = panel;
-      const batch = automatic ? (sample.source ? 1024 : 8) : 1;
-      for (let i = 0; i < batch && session === active && (!automatic || playing); i++) {
-        const event = sample.indices ? await advanceFiltered(sample, state) :
-          sample.source ? await advanceFullStream(sample, state) : advance(sample, state);
-        if (!event || session !== active) break;
+      const target = automatic ? eventTarget(sample.totalEvents, panel.duration, elapsed) :
+        Math.min(state.position + 1, sample.totalEvents);
+      const limit = Math.min(target, state.position + 4096);
+      const running = () => session === active && (!automatic || playing);
+      while (state.position < limit && running()) {
+        const event = await nextEvent(panel);
+        if (session !== active) return false;
+        requireValid(event, "トレースが事前に数えた件数より短くなっています。");
         panel.event = event;
         if (event.type === "range") {
           panel.phase = event.phase ?? null;
@@ -183,9 +201,14 @@ async function tick(session, automatic) {
           panel.pivot = event.value;
         }
       }
+      if (state.position === sample.totalEvents && sample.source && !state.result && running()) {
+        requireValid(!await nextEvent(panel), "トレースが事前に数えた件数を超えています。");
+      }
       if (session === active) render(panel);
+      return state.position >= target;
     }));
     if (session !== active) return;
+    if (automatic) waiting = !caughtUp.every(Boolean);
     if (done()) {
       playing = false;
       status.textContent = "両方の再生が完了しました。";
@@ -201,17 +224,18 @@ async function tick(session, automatic) {
     if (session === active) {
       busy = false;
       controls();
-      if (playing) scheduled = setTimeout(() => tick(session, true), size.value === "64" ? 50 : 16);
+      if (playing) schedule(session);
     }
   }
 }
 
 play.addEventListener("click", () => {
   clearTimeout(scheduled);
+  if (playing && !busy && !waiting) elapsed += performance.now() - clockStarted;
   playing = !playing;
   status.textContent = playing ? "再生中" : "一時停止中";
   controls();
-  if (playing) void tick(active, true);
+  if (playing) schedule(active);
 });
 step.addEventListener("click", () => void tick(active, false));
 reset.addEventListener("click", () => void selectPair());
@@ -230,6 +254,8 @@ async function selectPair() {
   playing = false;
   busy = false;
   loading = true;
+  elapsed = 0;
+  waiting = false;
   panels = [];
   delete status.dataset.error;
   status.textContent = "サンプルを読み込み中…";
@@ -259,27 +285,51 @@ async function selectPair() {
     }
     if (session !== active) return;
     const traceSuffix = full ? "trace.full.jsonl.zst" : large ? "trace.filtered.jsonl.zst" : "trace.jsonl";
+    const pendingCounts = new Map();
     const samples = await Promise.all(selectors.map(async selector => {
       const algorithm = selector.value;
-      const [benchmark, trace] = await Promise.all([
-        read(root, `${algorithm}.benchmark.jsonl`, session.signal).then(response => response.text()),
-        read(root, `${algorithm}.${traceSuffix}`, session.signal),
-      ]);
-      if (large) {
-        requireValid(trace.body, "圧縮トレースをストリームとして読み込めません。");
-        return full ? openFullStream(algorithm, benchmark, trace.body, decoder) :
-          openFiltered(algorithm, benchmark, trace.body, decoder);
+      const name = `${algorithm}.${traceSuffix}`;
+      const benchmarkPromise = read(root, `${algorithm}.benchmark.jsonl`, session.signal)
+        .then(response => response.text());
+      if (!large) {
+        const [benchmark, trace] = await Promise.all([
+          benchmarkPromise, read(root, name, session.signal).then(response => response.text()),
+        ]);
+        const sample = loadSample(algorithm, benchmark, trace);
+        return { ...sample, totalEvents: sample.events.length };
       }
-      return loadSample(algorithm, benchmark, await trace.text());
+
+      const key = new URL(name, root).href;
+      let total = eventCounts.get(key);
+      if (total === undefined) {
+        if (!pendingCounts.has(key)) {
+          pendingCounts.set(key, read(root, name, session.signal).then(response => {
+            requireValid(response.body, "圧縮トレースをストリームとして読み込めません。");
+            return countTraceEvents(response.body, decoder, !full);
+          }));
+        }
+        const [count] = await Promise.all([pendingCounts.get(key), benchmarkPromise]);
+        eventCounts.set(key, count);
+        total = count;
+      }
+      const [benchmark, trace] = await Promise.all([
+        benchmarkPromise, read(root, name, session.signal),
+      ]);
+      requireValid(trace.body, "圧縮トレースをストリームとして読み込めません。");
+      const sample = await (full ? openFullStream(algorithm, benchmark, trace.body, decoder) :
+        openFiltered(algorithm, benchmark, trace.body, decoder));
+      return { ...sample, totalEvents: total };
     }));
     if (session !== active) return;
     checkPair(samples);
     const { n, seed, set, order } = samples[0].header;
     input.textContent = `${format.format(n)} 要素 · seed ${seed} · ${set} · ${order}`;
     const maximum = large ? 32767 : Math.max(1, ...samples[0].initial);
+    const durations = playbackDurations(samples.map(sample => sample.elapsed));
     panels = samples.map((sample, index) => {
       const panel = makePanel(sample, index);
       panel.maximum = maximum;
+      panel.duration = durations[index];
       render(panel);
       return panel;
     });
