@@ -160,7 +160,9 @@ make build
 python3 -m http.server 8000 --bind 127.0.0.1 --directory dist
 ```
 
-`make build` はサンプルを生成し、HTML・CSS・JavaScript を `dist/index.html` と `dist/viewer/` にコピーします。
+`make build` は必要なサンプルを生成し、HTML・CSS・JavaScript を `dist/index.html` と `dist/viewer/` にコピーします。
+各サイズの生成が成功すると `.sample-cache/` の完了マーカーを更新し、サンプルが揃っていて実行ファイルと生成スクリプトに変更がなければ次回のビルドで再利用します。
+計測を取り直すには `make samples` またはサイズ別の生成ターゲットを使います。
 `homepage/apps/sort-algo/` にこのプロジェクトを置く場合、ルートの Makefile は `app.json` を検出し、アプリの `build` を呼んで成果物を公開先の `dist/apps/sort-algo/` に集約できます。
 
 ビューアーは `dist/samples/rand-64-seed-42/` の計測結果とトレースを読み込み、64要素・シード42・`rand` の同じ入力に対する全9方式から左右の方式を選べます。
