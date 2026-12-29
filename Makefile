@@ -4,12 +4,23 @@ C_DIR := src/c
 SORT_SOURCES := $(C_DIR)/main.c $(C_DIR)/sort.c
 SORT_DEPS := $(SORT_SOURCES) $(C_DIR)/sort.h Makefile
 FILTER_SOURCE := $(C_DIR)/trace_filter.c
+VIEWER_DIR := src/viewer
+VIEWER_MODULES := $(wildcard $(VIEWER_DIR)/*.mjs)
+VIEWER_OUTPUTS := dist/index.html dist/viewer/style.css $(VIEWER_MODULES:$(VIEWER_DIR)/%=dist/viewer/%)
 
 .PHONY: all build test clean samples samples-64 samples-10000
 all: benchmark trace trace-filter profile
 
-build: all
-	python3 generate_samples.py --dist 64 10000
+build: samples $(VIEWER_OUTPUTS)
+
+dist dist/viewer:
+	mkdir -p $@
+
+dist/index.html: $(VIEWER_DIR)/index.html | dist
+	cp $< $@
+
+dist/viewer/%: $(VIEWER_DIR)/% | dist/viewer
+	cp $< $@
 
 benchmark: $(SORT_DEPS)
 	$(CC) $(CPPFLAGS) -O0 $(CFLAGS) -std=c11 -D_POSIX_C_SOURCE=200809L $(LDFLAGS) $(SORT_SOURCES) $(LDLIBS) -o $@
