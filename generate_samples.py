@@ -9,6 +9,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent
 SAMPLES = ROOT / "samples"
+VIEWER = ROOT / "src" / "viewer"
 ALGORITHMS = (
     "bubble",
     "insertion",
@@ -85,15 +86,49 @@ def generate(size, zstd):
             print(f"  {algorithm}", flush=True)
 
         destination.mkdir(exist_ok=True)
+        published = []
         for sample in staging.iterdir():
-            sample.replace(destination / sample.name)
+            target = destination / sample.name
+            sample.replace(target)
+            published.append(target)
     print(f"Saved samples in {destination.relative_to(ROOT)}", flush=True)
+    return published
+
+
+def publish_dist(files):
+    destination = ROOT / "dist"
+    with tempfile.TemporaryDirectory(prefix=".build-", dir=ROOT) as temporary:
+        staging = Path(temporary) / "dist"
+        viewer = staging / "viewer"
+        viewer.mkdir(parents=True)
+        shutil.copyfile(VIEWER / "index.html", staging / "index.html")
+        shutil.copyfile(VIEWER / "style.css", viewer / "style.css")
+        for module in VIEWER.glob("*.mjs"):
+            shutil.copyfile(module, viewer / module.name)
+        for sample in files:
+            target = staging / "samples" / sample.relative_to(SAMPLES)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(sample, target)
+
+        previous = Path(temporary) / "previous"
+        if destination.exists():
+            destination.rename(previous)
+        try:
+            staging.rename(destination)
+        except OSError:
+            if previous.exists():
+                previous.rename(destination)
+            raise
+    print("Built dist/", flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description="Generate sorting viewer samples.")
+    parser.add_argument("--dist", action="store_true", help="publish the static viewer")
     parser.add_argument("sizes", nargs="+", type=int, choices=(64, 10000))
     args = parser.parse_args()
+    if args.dist and set(args.sizes) != {64, 10000}:
+        parser.error("--dist requires both sample sizes")
     zstd = shutil.which("zstd")
     if 10000 in args.sizes and zstd is None:
         parser.exit(1, "generate_samples: zstd is required for 10000-element samples\n")
@@ -103,8 +138,11 @@ def main():
     with (SAMPLES / ".generate.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         try:
-            for size in args.sizes:
-                generate(size, zstd)
+            files = []
+            for size in dict.fromkeys(args.sizes):
+                files.extend(generate(size, zstd))
+            if args.dist:
+                publish_dist(files)
         except (OSError, subprocess.CalledProcessError) as error:
             parser.exit(1, f"generate_samples: {error}\n")
 

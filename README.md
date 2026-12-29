@@ -5,6 +5,7 @@ C で実装した9種類のソートを、同じ入力で計測したり、操�
 
 ## ビルドと実行
 
+C のソースは `src/c/`、ビューアーのソースは `src/viewer/` にあります。
 ビルドには C11 対応の C コンパイラと `make` が必要で、計測には POSIX の単調時計を使います。
 テストには Python 3 が必要です。
 
@@ -152,12 +153,15 @@ fi
 圧縮トレースには `zstd -9` を使います。
 各サイズのファイルは一時ディレクトリで生成し、そのサイズの全コマンドが成功してから出力先に移します。
 
-リポジトリのルートでサンプルを生成してサーバーを起動し、ブラウザで `http://localhost:8000/viewer/` を開きます。
+リポジトリのルートで静的成果物を生成してサーバーを起動し、ブラウザで `http://localhost:8000/` を開きます。
 
 ```sh
-make samples
-python3 -m http.server 8000 --bind 127.0.0.1
+make build
+python3 -m http.server 8000 --bind 127.0.0.1 --directory dist
 ```
+
+`make build` は `dist/index.html`、`dist/viewer/`、`dist/samples/` を生成します。
+`homepage/apps/sort-algo/` にこのプロジェクトを置く場合、ルートの Makefile は `app.json` を検出し、アプリの `build` を呼んで成果物を公開先の `dist/apps/sort-algo/` に集約できます。
 
 ビューアーは `samples/rand-64-seed-42/` の計測結果とトレースを読み込み、64要素・シード42・`rand` の同じ入力に対する全9方式から左右の方式を選べます。
 初期表示は `merge` と `hybrid` で、方式を選び直すと両方を先頭に戻します。
