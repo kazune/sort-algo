@@ -25,7 +25,9 @@ typedef struct {
     InputOrder order;
     bool describe_input;
     size_t repeat;
+#ifdef PROFILE_ENABLED
     uintmax_t every;
+#endif /* #ifdef PROFILE_ENABLED */
 } Options;
 
 static void
@@ -61,7 +63,7 @@ slot_multiplier(Algorithm algorithm)
 static Options
 parse(int argc, char **argv)
 {
-    Options options = { .repeat = 1, .every = 10000 };
+    Options options = { .repeat = 1 };
     bool have_size;
     bool have_seed;
     bool have_set = false;
@@ -69,7 +71,7 @@ parse(int argc, char **argv)
 #ifdef PROFILE_ENABLED
     bool have_every = false;
 #elif !defined(TRACE_ENABLED) /* #ifdef PROFILE_ENABLED */
-    bool have_repeat = false;
+    bool have_repeat;
 #endif /* #ifdef PROFILE_ENABLED */
     int i;
     const char *flag;
@@ -102,6 +104,11 @@ parse(int argc, char **argv)
 
     have_size = false;
     have_seed = false;
+#ifdef PROFILE_ENABLED
+    options.every = 10000;
+#elif !defined(TRACE_ENABLED) /* #ifdef PROFILE_ENABLED */
+    have_repeat = false;
+#endif /* #ifdef PROFILE_ENABLED */
     for (i = 2; i < argc; ++i) {
         flag = argv[i];
         if (++i == argc) {
