@@ -1,1 +1,7 @@
 /samples/
+
+# C build outputs
+/benchmark
+/trace
+/trace-filter
+/profile
