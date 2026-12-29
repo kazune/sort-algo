@@ -138,9 +138,23 @@ fi
 
 ## 比較ビューアー
 
-リポジトリのルートで次のコマンドを実行し、ブラウザで `http://localhost:8000/viewer/` を開きます。
+ビューアー用データは `samples/` に生成し、Git では追跡しません。
+生成には Python 3 が必要で、1万要素用には `zstd` も必要です。
+
+| ターゲット | 生成するサンプル |
+| --- | --- |
+| `make samples-64` | 64要素のベンチマークと全トレース |
+| `make samples-10000` | 1万要素のベンチマーク、64セル追跡トレース、全トレース、区間計測プロファイル |
+| `make samples` | 両サイズのサンプル |
+
+1万要素の全トレースとプロファイルは、ビューアーの全セルモードで選べる7方式について生成します。
+圧縮トレースには `zstd -9` を使います。
+各サイズのファイルは一時ディレクトリで生成し、そのサイズの全コマンドが成功してから出力先に移します。
+
+リポジトリのルートでサンプルを生成してサーバーを起動し、ブラウザで `http://localhost:8000/viewer/` を開きます。
 
 ```sh
+make samples
 python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
@@ -152,7 +166,8 @@ python3 -m http.server 8000 --bind 127.0.0.1
 圧縮トレースは初回にイベント総数だけを数え、再生時はストリームを先頭から開き直します。
 棒のツールチップで通し添字と値を確認できます。
 
-サンプルの計測は既定の `-O0` で行い、方式の基準順は上の一覧の順です。
+サンプルの計測にはビルド済みの `benchmark` を使い、既定のコンパイル設定は `-O0` です。
+方式の基準順はアルゴリズム一覧の順です。
 基準順を先頭から1つずつ巡回した9通りで測り、続けて各順序を逆にした9通りで測ります。
 各方式の計測用 JSONL には、1回の起動に相当する `header` と `result` の組を測定順に18組保存します。
 各 `result.elapsed_ns` は `--repeat 101` での中央値で、ビューアーはその18値の中央値を表示します。
@@ -172,18 +187,3 @@ python3 -m http.server 8000 --bind 127.0.0.1
 全セルモードでは、同じ方式の `<方式>.profile.jsonl` があれば、そのチェックポイント間を線形補間してイベントの進み方を決めます。
 左右の完了時間の比率には、引き続き `benchmark` の計測値を使います。
 プロファイルがない場合や累積時間が0の場合、イベントは再生時間内に均等に配置します。
-
-全セル用の7ファイルは、リポジトリのルートで次の Bash スクリプトを実行して生成できます。
-
-```bash
-set -eo pipefail
-make trace
-for algorithm in heap quick merge merge-bottom-up hybrid hybrid-bottom-up intro; do
-    output="samples/rand-10000-seed-42/$algorithm.trace.full.jsonl.zst"
-    temporary=$(mktemp "${output}.XXXXXX")
-    trap 'rm -f -- "$temporary"' EXIT
-    ./trace "$algorithm" --size 10000 --seed 42 --set rand |
-        zstd -9 -c > "$temporary"
-    mv -- "$temporary" "$output"
-done
-```

@@ -1,6 +1,6 @@
 CFLAGS ?= -O0 -Wall -Wextra -Wpedantic
 
-.PHONY: all test clean
+.PHONY: all test clean samples samples-64 samples-10000
 all: benchmark trace trace-filter profile
 
 benchmark: main.c sort.c sort.h
@@ -14,6 +14,15 @@ profile: main.c sort.c sort.h
 
 trace-filter: trace_filter.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -D_POSIX_C_SOURCE=200809L $(LDFLAGS) trace_filter.c $(LDLIBS) -o $@
+
+samples: all
+	python3 generate_samples.py 64 10000
+
+samples-64: benchmark trace
+	python3 generate_samples.py 64
+
+samples-10000: all
+	python3 generate_samples.py 10000
 
 test: all
 	python3 test_sort.py
